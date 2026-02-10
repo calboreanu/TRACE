@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TRACE Evidence Record (Minimal)",
+  "type": "object",
+  "required": [
+    "operation_id",
+    "sequence_number",
+    "event_type",
+    "context",
+    "body",
+    "integrity"
+  ],
+  "properties": {
+    "operation_id": {
+      "type": "string"
+    },
+    "sequence_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_type": {
+      "type": "string",
+      "description": "Known types: OP_START, TOOL_INVOCATION, STEP_DECISION, CONTAINMENT_ESCALATE, COA_SWITCH, SAFE_STATE_ENTER, OP_END, CHAIN_SEALED"
+    },
+    "context": {
+      "type": "object",
+      "required": [
+        "bundle_hash",
+        "containment_level",
+        "timestamp"
+      ],
+      "properties": {
+        "bundle_hash": {"type": "string"},
+        "containment_level": {"type": "integer", "minimum": 0, "maximum": 5},
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Wall-clock timestamp (UTC) recorded by the trusted runtime."
+        },
+        "logical_time": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Deterministic logical time / tick counter for replayable ordering."
+        }
+      }
+    },
+    "body": {
+      "type": "object"
+    },
+    "integrity": {
+      "type": "object",
+      "required": [
+        "record_hash_hex",
+        "previous_hash_hex",
+        "chain_hash_hex",
+        "key_id",
+        "signature_b64"
+      ]
+    }
+  }
+}

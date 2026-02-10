@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TRACE Approved Bundle (MVP)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bundle_id",
+    "bundle_hash",
+    "safe_state_id",
+    "authorized_tools",
+    "tool_hashes",
+    "constraints",
+    "coa",
+    "decision_tree",
+    "signature"
+  ],
+  "properties": {
+    "bundle_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bundle_version": {
+      "type": "string",
+      "description": "Semantic version for the Approved Bundle schema as produced by governance tooling (e.g., MANDATE/LATTICE pipelines)."
+    },
+    "bundle_hash": {
+      "type": "string",
+      "description": "Hex SHA-256 of canonical bundle body (excluding signature and bundle_hash itself)."
+    },
+    "safe_state_id": {
+      "type": "string",
+      "description": "Identifier for the safe-state transition to apply on HALT."
+    },
+    "authorized_tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"}
+    },
+    "tool_hashes": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "constraints": {
+      "type": "object",
+      "description": "TRACE-scoped constraints derived from governance (may include LATTICE bindings).",
+      "additionalProperties": true,
+      "properties": {
+        "allowed_targets": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Allowlist of targets in scope for tool requests."
+        },
+        "time_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "string", "format": "date-time"},
+            "end": {"type": "string", "format": "date-time"}
+          },
+          "description": "Authorized runtime window (UTC)."
+        },
+        "essential_tools": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Subset of tools that remain enabled at Containment Level 2."
+        }
+      }
+    },
+    "coa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_coa_id", "coas"],
+      "properties": {
+        "default_coa_id": {"type": "string"},
+        "fallback_sequence": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Optional fallback COA sequence for standalone TRACE bundles (if MANDATE inputs are not embedded)."
+        },
+        "coas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["coa_id", "steps"],
+            "properties": {
+              "coa_id": {"type": "string"},
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["tool_id", "params"],
+                  "properties": {
+                    "step_id": {"type": "string"},
+                    "tool_id": {"type": "string"},
+                    "params": {"type": "object"},
+                    "description": {"type": "string"}
+                  }
+                }
+              },
+              "off_nominal_triggers": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Tripwire IDs that trigger COA switching when fired."
+              }
+            }
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "description": "Optional provenance references to upstream governance artifacts (MANDATE task specification and/or LATTICE policy bundle). TRACE does not depend on these systems at runtime, but can validate embedded artifacts and bind them to the Evidence Chain.",
+      "additionalProperties": false,
+      "properties": {
+        "mandate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mandate_id", "version", "anchor_hash", "trace_chain_hash"],
+          "properties": {
+            "mandate_id": {"type": "string"},
+            "version": {"type": "string"},
+            "anchor_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "trace_chain_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "selected_coa": {"type": "string"},
+            "fallback_sequence": {"type": "array", "items": {"type": "string"}},
+            "artifact": {"type": "object"}
+          }
+        },
+        "lattice_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["policy_id", "version"],
+          "properties": {
+            "policy_id": {"type": "string"},
+            "version": {"type": "string"},
+            "policy_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "policy": {"type": "object"}
+          }
+        }
+      }
+    },
+    "decision_tree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "nodes"],
+      "properties": {
+        "start": {"type": "string"},
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "default"],
+            "properties": {
+              "id": {"type": "string"},
+              "kind": {
+                "type": "string",
+                "enum": ["EXECUTE_STEP", "ESCALATE_CONTAINMENT", "SWITCH_COA", "SAFE_STATE", "END"]
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["when", "to"],
+                  "properties": {
+                    "when": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["signal"],
+                      "properties": {
+                        "signal": {"type": "string"}
+                      }
+                    },
+                    "to": {"type": "string"}
+                  }
+                }
+              },
+              "default": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alg", "pubkey_id", "sig_b64"],
+      "properties": {
+        "alg": {"type": "string"},
+        "pubkey_id": {"type": "string"},
+        "sig_b64": {"type": "string"}
+      }
+    }
+  }
+}

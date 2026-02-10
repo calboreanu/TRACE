@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trace-runtime"
+version = "1.0.0"
+description = "TRACE runtime skeleton reference implementation (research prototype)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+authors = [{name="TRACE Authors"}]
+dependencies = [
+  "cryptography>=41.0.0",
+  "jsonschema>=4.0.0",
+  "referencing>=0.30.0",
+  "typer>=0.9.0",
+  "rich>=13.0.0",
+]
+
+[project.scripts]
+trace = "trace_runtime.cli:app"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+trace_runtime = [
+  "schemas/*.json",
+  "schemas/external/*.json",
+]
