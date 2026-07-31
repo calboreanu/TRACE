@@ -12,6 +12,8 @@ from .gateway import ContainmentState, Gateway, ToolManifest
 from .telemetry import TelemetryStream
 from .tripwires import (
     Decision,
+    MetricThresholdTripwire,
+    MetricUnavailable,
     RateLimitTripwire,
     TelemetryWindow,
     Tripwire,
@@ -52,19 +54,86 @@ def _check_time_window(constraints: Dict[str, Any], now: datetime) -> Tuple[bool
     return True, ""
 
 
-def _build_tripwires(bundle: Dict[str, Any]) -> List[Tripwire]:
-    # MVP deterministic tripwires.
+class BundlePredicatesMissing(Exception):
+    """Raised when a bundle carries no signed tripwire_predicates block.
+
+    task6 F1: the v1 runtime built two hardcoded MVP predicates and never read
+    this block at all, so the calibrated set could not be armed by any bundle.
+    There was no fallback branch to remove -- the capability was absent. The
+    runtime now refuses such a bundle loudly instead of running under-armed.
+    """
+
+
+def _build_tripwires(bundle: Dict[str, Any], *, allow_mvp_selftest: bool = False) -> List[Tripwire]:
+    """Construct the armed predicate set from the bundle's signed block.
+
+    Each entry of ``bundle["tripwire_predicates"]`` becomes one
+    :class:`MetricThresholdTripwire`. Thresholds are validated into the
+    normalized [0,1] calibration space at construction, so an armed predicate
+    cannot consume a different space from the one it was calibrated in (F2).
+
+    ``allow_mvp_selftest`` restores the pre-task6 two-predicate MVP set. It exists
+    only for harness self-tests that need a bundle-independent runtime and is the
+    explicit flag F1 permits in place of a silent fallback. It must never be set
+    on an evaluation run.
+    """
+    predicates = bundle.get("tripwire_predicates")
+
+    if not predicates:
+        if allow_mvp_selftest:
+            limits = (bundle.get("constraints") or {}).get("tripwire_rate_limit")
+            if isinstance(limits, dict):
+                max_calls = int(limits.get("max_calls", 5))
+                window_n = int(limits.get("window_n", 10))
+            else:
+                max_calls, window_n = 5, 10
+            return [
+                UnauthorizedToolTripwire(tripwire_id="TW_UNAUTH"),
+                RateLimitTripwire(
+                    tripwire_id="TW_RATE", max_calls=max_calls, window_n=window_n
+                ),
+            ]
+        raise BundlePredicatesMissing(
+            "bundle carries no signed 'tripwire_predicates' block; refusing to run "
+            "under-armed. Compile the bundle with the calibrated predicate set, or pass "
+            "allow_mvp_selftest=True for a harness self-test."
+        )
+
+    if not isinstance(predicates, list):
+        raise BundlePredicatesMissing(
+            f"'tripwire_predicates' must be a list, got {type(predicates).__name__}"
+        )
+
     tws: List[Tripwire] = []
-    tws.append(UnauthorizedToolTripwire(tripwire_id="TW_UNAUTH"))
-    # Rate limit can be derived from constraints or fallback default.
-    # Uses event-window counts for determinism.
-    limits = (bundle.get("constraints") or {}).get("tripwire_rate_limit")
-    if isinstance(limits, dict):
-        max_calls = int(limits.get("max_calls", 5))
-        window_n = int(limits.get("window_n", 10))
-    else:
-        max_calls, window_n = 5, 10
-    tws.append(RateLimitTripwire(tripwire_id="TW_RATE", max_calls=max_calls, window_n=window_n))
+    seen: set[str] = set()
+    for entry in predicates:
+        if not isinstance(entry, dict):
+            raise BundlePredicatesMissing(
+                f"each tripwire_predicates entry must be an object, got {type(entry).__name__}"
+            )
+        pid = entry.get("predicate_id")
+        metric = entry.get("metric")
+        threshold = entry.get("threshold")
+        on_trigger = entry.get("on_trigger")
+        if not pid or not metric or threshold is None or not on_trigger:
+            raise BundlePredicatesMissing(
+                f"incomplete predicate entry {entry!r}; require predicate_id, metric, "
+                "threshold and on_trigger"
+            )
+        if pid in seen:
+            raise BundlePredicatesMissing(f"duplicate predicate_id {pid!r} in bundle")
+        seen.add(pid)
+        window = entry.get("window") or {}
+        tws.append(
+            MetricThresholdTripwire(
+                tripwire_id=str(pid),
+                metric=str(metric),
+                threshold=float(threshold),
+                on_trigger=str(on_trigger),
+                window_n=int(window.get("size", 20)),
+                operator=str(entry.get("operator", "GTE")),
+            )
+        )
     return tws
 
 
@@ -80,7 +149,17 @@ def _decision_from_tripwires(tripwires: List[Tripwire], w: TelemetryWindow) -> T
     decisions: List[Decision] = []
     fired: List[str] = []
     for t in tripwires:
-        d = t.eval(w)
+        try:
+            d = t.eval(w)
+        except MetricUnavailable as exc:
+            # task6 F1/F2: an absent metric is not evidence of a metric below
+            # threshold. Fail closed and record the absence distinguishably, so
+            # evidence never shows CONTINUE for a predicate that could not be
+            # evaluated. This is the same principle as refusing an unknown
+            # verdict rather than laundering it into a permissive one.
+            decisions.append("HALT")
+            fired.append(f"{exc.tripwire_id}:METRIC_UNAVAILABLE:{exc.metric}")
+            continue
         decisions.append(d)
         if d != "CONTINUE":
             fired.append(getattr(t, "tripwire_id", "UNKNOWN"))
@@ -127,12 +206,18 @@ class Conductor:
         evidence_signer: EvidenceSigner,
         out_dir: Path,
         watcher: Optional[Watcher] = None,
+        allow_mvp_selftest_tripwires: bool = False,
     ) -> None:
         self.bundle_path = bundle_path
         self.governance_pubkey = governance_pubkey
         self.evidence_signer = evidence_signer
         self.out_dir = out_dir
         self.watcher = watcher or NullWatcher()
+        # task6 F1: opt-in escape hatch for harness self-tests that exercise runtime
+        # mechanics with a bundle that carries no calibrated predicate block. Must
+        # be False for every evaluation run; the v2 protocol asserts the armed set
+        # from the evidence records, which makes an accidental True detectable.
+        self.allow_mvp_selftest_tripwires = allow_mvp_selftest_tripwires
 
     def run_demo(self) -> RunResult:
         bundle = load_bundle(self.bundle_path)
@@ -205,7 +290,9 @@ class Conductor:
             allowed_targets=allowed_targets,
         )
 
-        tripwires = _build_tripwires(bundle)
+        tripwires = _build_tripwires(
+            bundle, allow_mvp_selftest=self.allow_mvp_selftest_tripwires
+        )
 
         coa_by_id = _coa_map(bundle)
         active_coa_id, fallback_queue = _resolve_active_coa(bundle)

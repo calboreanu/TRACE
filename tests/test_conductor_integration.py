@@ -66,6 +66,12 @@ def _run_bundle(td: Path, bundle: dict, priv_key, watcher=None) -> tuple[RunResu
         evidence_signer=signer,
         out_dir=out,
         watcher=watcher,
+        # task6 F1: these are runtime-mechanics self-tests (COA switching, halt,
+        # containment) driven by the counting tripwires, not evaluation runs. They
+        # deliberately use bundles without a calibrated predicate block, which the
+        # runtime now refuses by default. This is the explicit self-test flag F1
+        # permits in place of the silent fallback that used to be unconditional.
+        allow_mvp_selftest_tripwires=True,
     )
     rr = c.run_demo()
 
