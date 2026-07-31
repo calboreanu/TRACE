@@ -58,10 +58,9 @@ from trace_runtime.scoring_v2 import (  # noqa: E402
 from trace_runtime.telemetry import TelemetryStream  # noqa: E402
 from trace_runtime.tripwires import TelemetryWindow  # noqa: E402
 
-G9 = (
-    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
-    / "R1_revision_inputs_20260730/task1_e3_per_case/tripwire_configuration_g9.json"
-)
+from trace_runtime.paths import g9_config_path, v2_protocol_dir  # noqa: E402
+
+G9 = g9_config_path()
 
 BUDGET = {
     "tripwire_rate_limit": {"max_calls": 5, "window_n": 10},
@@ -97,10 +96,7 @@ APPROACH_FACTORS = (0.99, 1.01)
 
 # Written by tools/task6_calibrate_verify.py (variant (b), seed 20260731). Read from the
 # dataset rather than retyped, so the two tools cannot disagree.
-CALIBRATION_DATASET = (
-    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
-    / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
-)
+CALIBRATION_DATASET = v2_protocol_dir() / "task6_calibration_dataset.json"
 
 
 def _window(

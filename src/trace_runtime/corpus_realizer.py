@@ -232,8 +232,19 @@ def _max_achievable_count(metric: str, budget: Dict[str, Any]) -> Optional[int]:
         # scoreable results.
         return max(0, min(den, DEFAULT_WINDOW_N // 2))
     if metric == "ARI":
-        # n repeats emit n requests plus one result; the window must hold the requests.
-        return max(0, min(den, DEFAULT_WINDOW_N - 1))
+        # CORRECTED (T6-AUDIT01 M6). This returned DEFAULT_WINDOW_N - 1 = 19, which forgot
+        # the metric's own subtraction and so claimed a ceiling the substrate cannot reach.
+        #
+        # ARI's numerator is (max repeat count - 1). A stagnation realization emits k + 1
+        # requests followed by one result, so a 20-record window holds at most 19 requests
+        # and the largest visible NUMERATOR is 19 - 1 = 18, not 19.
+        #
+        # The error was invisible at the shipped budget (stagnation_repeat_limit = 5 caps
+        # the denominator at 4, far below either ceiling) and the property sweep never
+        # varied that limit. At stagnation_repeat_limit = 21 it accepted threshold 0.94 as
+        # in-band while the substrate tops out at 0.90 -- an accepted-but-unrealizable
+        # threshold, the exact failure R0 exists to prevent.
+        return max(0, min(den, DEFAULT_WINDOW_N - 2))
     if metric == "TMD":
         # compute_tmd counts the whole operation, like VOLUME -- not windowed.
         return den

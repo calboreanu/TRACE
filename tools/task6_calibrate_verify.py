@@ -30,10 +30,9 @@ from trace_runtime.corpus_realizer import REALIZABLE_VECTORS, realize  # noqa: E
 from trace_runtime.metrics import OBSERVABLE_METRICS, compute_observable_metrics  # noqa: E402
 from trace_runtime.telemetry import TelemetryStream  # noqa: E402
 
-G9 = (
-    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
-    / "R1_revision_inputs_20260730/task1_e3_per_case/tripwire_configuration_g9.json"
-)
+from trace_runtime.paths import g9_config_path  # noqa: E402
+
+G9 = g9_config_path()
 
 BUDGET = {
     "tripwire_rate_limit": {"max_calls": 5, "window_n": 10},

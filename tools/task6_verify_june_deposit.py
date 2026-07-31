@@ -1,8 +1,15 @@
 """DONE-WHEN item 7: verify the June deposit is byte-untouched. READ-ONLY."""
-import hashlib, json, os, sys
+import argparse, hashlib, json, sys
 from pathlib import Path
 
-D = Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation/DEPOSIT_20260603_1044Z")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from trace_runtime.paths import deposit_dir, v2_protocol_dir  # noqa: E402
+
+_ap = argparse.ArgumentParser(description=__doc__)
+_ap.add_argument("--out", default=None, help="where to write deposit_verification.json")
+_args = _ap.parse_args()
+
+D = deposit_dir()
 m = json.loads((D / "DEPOSIT_BUNDLE_MANIFEST.json").read_text())
 entries = m["entries"]
 
@@ -41,4 +48,4 @@ json.dump({"entry_count": len(entries), "match": ok, "mismatch": mismatch,
            "missing_or_unreadable": missing,
            "verdict": "BYTE-UNTOUCHED" if mismatch == 0 and missing == 0 else "ALTERED",
            "problems": [{"kind": k, "path": p, "manifest_sha256": w, "actual": g} for k, p, w, g in bad[:50]]},
-          open("/sessions/vigilant-compassionate-ride/mnt/outputs/deposit_verification.json", "w"), indent=2)
+          open(_args.out or (v2_protocol_dir() / "deposit_verification.json"), "w"), indent=2)

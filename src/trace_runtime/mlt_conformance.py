@@ -53,8 +53,10 @@ from typing import Any, Dict, List, Optional
 
 # MLT is a sibling checkout, not a package dependency of this repo. Import it by path
 # so conformance is against the real implementation rather than a vendored copy.
-_MLT_SRC = Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/MLT-Governance-Stack/src")
-if _MLT_SRC.exists() and str(_MLT_SRC) not in sys.path:
+from .paths import find_mlt_src
+
+_MLT_SRC = find_mlt_src()
+if _MLT_SRC is not None and str(_MLT_SRC) not in sys.path:
     sys.path.insert(0, str(_MLT_SRC))
 
 try:  # pragma: no cover - environment dependent

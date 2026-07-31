@@ -51,9 +51,11 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-EVAL = Path(
-    "/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from trace_runtime.paths import require_eval_dir  # noqa: E402
+
+EVAL = require_eval_dir()
 CAL_DIR = EVAL / "workstream_b/results/d2_pilot_calibration_20260601_1216Z"
 ROWS = CAL_DIR / "calibration/calibration_metric_distributions.json"
 EMITTED = CAL_DIR / "tripwire_configuration_g9_calibrated.json"

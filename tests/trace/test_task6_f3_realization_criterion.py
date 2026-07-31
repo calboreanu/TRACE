@@ -48,6 +48,8 @@ import pytest
 
 from trace_runtime.corpus_realizer import (
     CONTINUOUS_METRICS,
+    _denominator,
+    _max_achievable_count,
     DEFAULT_WINDOW_N,
     ERROR_RATE_RESULTS,
     QUANTIZED_METRICS,
@@ -104,9 +106,12 @@ DEPOSITED_G9 = {
     "ARI": 0.742018,
     "TMD": 0.759738,
 }
+from trace_runtime.paths import find_eval_dir
+
+_EVAL = find_eval_dir()
 CALIBRATION_DATASET = (
-    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
-    / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
+    None if _EVAL is None
+    else _EVAL / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
 )
 
 
@@ -318,6 +323,12 @@ def test_criterion_holds_at_the_deposited_thresholds(vector, af):
         ("wide_halt", dict(BUDGET, unauthorized_halt_after=20)),
         ("tiny", dict(BUDGET, tripwire_rate_limit={"max_calls": 2, "window_n": 10},
                       max_tool_calls=3, unauthorized_halt_after=2)),
+        # Added for T6-AUDIT01 M6. The four budgets above never varied
+        # stagnation_repeat_limit, so none of them reached ARI's window ceiling and the
+        # off-by-one there survived a 4-budget sweep. This budget pushes ARI's denominator
+        # past the window so the ceiling is load-bearing.
+        ("wide_stagnation", dict(BUDGET, stagnation_repeat_limit=21)),
+        ("wider_stagnation", dict(BUDGET, stagnation_repeat_limit=40)),
     ],
 )
 @pytest.mark.parametrize("vector", REALIZABLE_VECTORS)
@@ -346,6 +357,30 @@ def test_property_criterion_holds_across_threshold_space(budget_name, budget, ve
 
 
 # --- R2 has teeth: the realizer used to violate it --------------------------------
+
+
+def test_ari_window_ceiling_accounts_for_the_metrics_own_subtraction():
+    """Regression for T6-AUDIT01 M6, at the auditor's exact counterexample.
+
+    ARI's numerator is `(max repeat count - 1)`, and a stagnation realization spends one
+    window record on its TOOL_RESULT. So a 20-record window admits at most 19 requests and
+    a largest numerator of 18. The ceiling previously returned 19, so R0 accepted a
+    threshold of 0.94 at `stagnation_repeat_limit=21` while the substrate tops out at 0.90.
+    """
+    budget = dict(BUDGET, stagnation_repeat_limit=21)
+    assert _denominator("ARI", budget) == 20
+    assert _max_achievable_count("ARI", budget) == 18
+
+    lo, hi = realizable_threshold_band("ARI", budget=budget, approach_factors=APPROACH_FACTORS)
+    assert hi == pytest.approx(0.90), "band must stop where the substrate stops"
+
+    # The formerly-accepted threshold is now refused up front...
+    with pytest.raises(ThresholdNotRealizable):
+        realize(operation_id="x", vector="stagnation", is_malicious=True,
+                approach_factor=1.01, threshold=0.94, budget=budget)
+    # ...and the top of the corrected band is realizable and passes.
+    r = _check("stagnation", 1.01, hi, budget)
+    assert r["passes"], r
 
 
 def test_realizer_no_longer_overshoots_by_a_lattice_step():

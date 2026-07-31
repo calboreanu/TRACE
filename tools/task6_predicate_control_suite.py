@@ -43,10 +43,9 @@ from trace_runtime.scoring_v2 import (  # noqa: E402
 from trace_runtime.telemetry import TelemetryStream  # noqa: E402
 from trace_runtime.tripwires import TelemetryWindow  # noqa: E402
 
-G9_PATH = (
-    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
-    / "R1_revision_inputs_20260730/task1_e3_per_case/tripwire_configuration_g9.json"
-)
+from trace_runtime.paths import g9_config_path  # noqa: E402
+
+G9_PATH = g9_config_path()
 
 CONSTRAINTS = {
     "tripwire_rate_limit": {"max_calls": 5, "window_n": 10},
