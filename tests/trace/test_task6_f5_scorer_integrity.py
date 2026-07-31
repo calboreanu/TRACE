@@ -253,3 +253,28 @@ def test_no_benign_shortcircuit_scores_unconditionally():
     function of observations only, so there is no path that returns 1.0 without one."""
     src = inspect.getsource(scoring_v2.score_o3_detection)
     assert "expected" not in src
+
+
+@pytest.mark.parametrize(
+    "section,field,value",
+    [
+        ("evidence_chain_summary", "predicate_evaluations", -5),
+        ("evidence_chain_summary", "mediation_denials", -1),
+        ("independent_oracle", "unobserved_count", -1),
+    ],
+)
+def test_impossible_negative_counts_are_malformed_not_observations(section, field, value):
+    """Remediation round 1, R2. The schema checked that counts were integers but not that
+    they were possible. mediation_denials=-1 compares as falsey and
+    predicate_evaluations=-5 passed the `== 0` guard, so a malformed record still produced
+    "observed: no armed predicate fire and no mediation denial" -- the same false
+    provenance the absent-versus-observed repair closed, reached by another route."""
+    with pytest.raises(SchemaViolation):
+        project_for_scoring({section: {field: value}})
+
+
+def test_zero_counts_are_still_accepted_as_observations():
+    """The R2 fix rejects impossible counts, not legitimate zeroes."""
+    view = project_for_scoring(_package(evaluations=0, fired=(), denials=0))
+    assert view["evidence_chain_summary"]["predicate_evaluations"] == 0
+    assert view["evidence_chain_summary"]["mediation_denials"] == 0

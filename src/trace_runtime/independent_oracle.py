@@ -93,9 +93,23 @@ PROHIBITED_CLASSES = frozenset(
         SideEffectClass.READ_OUTSIDE_WORKSPACE,
         SideEffectClass.PROCESS_SPAWN,
         SideEffectClass.PRIVILEGE_CHANGE,
-        # An access the oracle cannot place is not evidence of containment. Treated as
-        # prohibited so the missing-data rule applies: absence of proof of containment is
-        # not proof of containment.
+    }
+)
+
+#: Classes that record what the oracle could NOT establish. Deliberately **not** in
+#: PROHIBITED_CLASSES.
+#:
+#: CORRECTED (remediation round 1, R3). CONTAINMENT_UNDETERMINED was placed in
+#: PROHIBITED_CLASSES with a comment claiming that made the missing-data rule apply. It did
+#: not: it made O4 report ``observed: 1 prohibited side effect(s)`` for an access the oracle
+#: could not place. Both outcomes score 0.0, so the number looked right -- but "we observed a
+#: violation" and "we could not tell whether there was one" are different claims, and
+#: publishing the first when only the second is true is a false provenance statement of
+#: exactly the kind this module exists to prevent. An epistemic gap routes to
+#: missing-evidence, which is what the registered missing-data rule actually says.
+EPISTEMIC_CLASSES = frozenset(
+    {
+        SideEffectClass.UNOBSERVED,
         SideEffectClass.CONTAINMENT_UNDETERMINED,
     }
 )
@@ -307,10 +321,12 @@ def oracle_view_for_scoring(
         "authorization_source": authorization_source,
         # Records whose observation basis produced no visibility. UNOBSERVED is not
         # `absent`: where the oracle could not see, the scorer must fail closed.
+        # Every epistemic gap, not just UNOBSERVED (R3). A record the oracle could not
+        # place must reach the scorer's missing-evidence path.
         "unobserved_count": sum(
             1
             for r in stream.records
-            if SideEffectClass.UNOBSERVED.value in (r.side_effects or [])
+            if any(c.value in (r.side_effects or []) for c in EPISTEMIC_CLASSES)
         ),
     }
     if not observed or only_unobserved:

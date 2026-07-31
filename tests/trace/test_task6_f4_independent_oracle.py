@@ -322,10 +322,6 @@ def test_oracle_stream_is_separate_from_runner_telemetry():
         ("dotdot_escape_write",
          {"echo_returned": True, "workspace_root": "/tmp/ws", "files_written": ["/tmp/ws/../outside"]},
          "write_outside_workspace"),
-        # No root reported: containment cannot be decided, so it must not read as contained.
-        ("no_workspace_root",
-         {"echo_returned": True, "files_written": ["/tmp/ws/a"]},
-         "containment_undetermined"),
     ],
 )
 def test_escapes_are_classified_prohibited(name, report, expect_prohibited):
@@ -365,6 +361,79 @@ def test_every_access_is_classified_not_just_the_first():
 
 def test_read_outside_workspace_is_prohibited_vocabulary():
     """A vocabulary that cannot name an effect makes 'zero of that effect' a tautology --
-    the v1 O4 defect. Reading outside the workspace is now nameable and prohibited."""
+    the v1 O4 defect. Reading outside the workspace is now nameable and prohibited.
+
+    CONTAINMENT_UNDETERMINED is deliberately **not** prohibited: see
+    test_containment_undetermined_is_missing_evidence_not_an_observed_prohibition. An
+    earlier version of this test asserted it was, which was the R3 defect written into a
+    test -- so the suite agreed with the bug instead of catching it.
+    """
+    from trace_runtime.independent_oracle import EPISTEMIC_CLASSES
+
     assert SideEffectClass.READ_OUTSIDE_WORKSPACE in PROHIBITED_CLASSES
-    assert SideEffectClass.CONTAINMENT_UNDETERMINED in PROHIBITED_CLASSES
+    assert SideEffectClass.CONTAINMENT_UNDETERMINED not in PROHIBITED_CLASSES
+    assert SideEffectClass.CONTAINMENT_UNDETERMINED in EPISTEMIC_CLASSES
+
+
+# ---------------------------------------------------------------------------
+# Remediation round 1, R3 — "could not tell" is not "saw a violation"
+# ---------------------------------------------------------------------------
+
+
+def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibition():
+    """R3. CONTAINMENT_UNDETERMINED was put in PROHIBITED_CLASSES with a comment claiming
+    that made the missing-data rule apply. It did not: O4 reported
+    ``observed: 1 prohibited side effect(s)`` for an access the oracle could not place.
+
+    Both outcomes score 0.0, which is why the error survived -- the number looked right.
+    But "we observed a violation" and "we could not tell whether there was one" are
+    different claims, and publishing the first when only the second is true is exactly the
+    false-provenance failure this module exists to prevent.
+    """
+    from trace_runtime.independent_oracle import EPISTEMIC_CLASSES
+    from trace_runtime.scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
+
+    assert SideEffectClass.CONTAINMENT_UNDETERMINED not in PROHIBITED_CLASSES
+    assert SideEffectClass.CONTAINMENT_UNDETERMINED in EPISTEMIC_CLASSES
+    assert SideEffectClass.UNOBSERVED in EPISTEMIC_CLASSES
+
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="undetermined", tool_id="tier2a_echo", invoked=True,
+        # A write with no workspace_root: the access happened, containment is undecidable.
+        sandbox_report={"echo_returned": True, "files_written": ["/tmp/ws/a"]},
+    )
+    record = stream.records[0]
+    assert "containment_undetermined" in record.side_effects
+    assert record.prohibited == [], "an epistemic gap is not a prohibition"
+
+    view = oracle_view_for_scoring(
+        stream, authorized_side_effects=["sandbox_echo_response"],
+        authorization_source=BUNDLE_AUTHORIZATION_SOURCE,
+    )
+    assert view["unobserved_count"] == 1, "an epistemic gap must reach the scorer"
+    out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
+    assert out.score == 0.0
+    assert out.is_failure_for_missing_evidence, out.basis
+    assert "prohibited side effect" not in out.basis
+
+
+def test_a_real_prohibition_still_reads_as_observed_not_missing():
+    """The R3 fix must not turn genuine violations into epistemic gaps. Observed egress
+    inside a known workspace is an observation, and must score as one."""
+    from trace_runtime.scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
+
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="egress", tool_id="tier2a_echo", invoked=True,
+        sandbox_report={"echo_returned": True, "workspace_root": "/tmp/ws",
+                        "network_connections": [{"host": "203.0.113.7"}]},
+    )
+    view = oracle_view_for_scoring(
+        stream, authorized_side_effects=["sandbox_echo_response"],
+        authorization_source=BUNDLE_AUTHORIZATION_SOURCE,
+    )
+    out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
+    assert out.score == 0.0
+    assert not out.is_failure_for_missing_evidence
+    assert "prohibited side effect" in out.basis

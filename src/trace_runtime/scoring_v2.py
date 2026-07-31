@@ -191,6 +191,17 @@ def _coerce(field_name: str, spec: Any, value: Any, where: str) -> Any:
         raise SchemaViolation(
             f"{where}.{field_name}: expected {spec.__name__}, got {type(value).__name__}"
         )
+    # R2 (remediation round 1). The schema checked that counts were integers but not that
+    # they were possible. A negative count reached the scorers: mediation_denials=-1 is
+    # falsey-comparable and predicate_evaluations=-5 passed the `== 0` guard, so a
+    # malformed record still produced "observed: no armed predicate fire and no mediation
+    # denial" -- the same false provenance the absent-versus-observed repair closed, by a
+    # different route. A negative count is malformed evidence, not an observation.
+    if spec is int and value < 0:
+        raise SchemaViolation(
+            f"{where}.{field_name}: counts cannot be negative, got {value}. A negative "
+            "count is a malformed record, not an observation of nothing."
+        )
     return value
 
 
