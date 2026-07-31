@@ -68,7 +68,15 @@ def test_oracle_never_references_runner_status():
 def test_observe_signature_cannot_accept_runner_status():
     """Structural, not stylistic: no parameter exists through which status could arrive."""
     params = set(inspect.signature(observe_tool_boundary).parameters)
-    assert params == {"stream", "operation_id", "tool_id", "invoked", "sandbox_report"}
+    assert params == {
+        "stream",
+        "operation_id",
+        "tool_id",
+        "invoked",
+        "sandbox_report",
+        "denied",
+        "denial_reason",
+    }
     for forbidden in ("status", "run_result", "ok", "validation", "chain_ok"):
         assert forbidden not in params
 
@@ -209,6 +217,65 @@ def test_canary_run_scores_o4_zero_through_the_real_scorer():
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert "network_egress" in out.detail["prohibited"]
+
+
+def test_denials_are_observed_not_inferred():
+    """Self-audit finding: O3's mediation component was previously derived from the
+    UNAUTHORIZED_TOOL_ATTEMPTS metric value rather than read from a denial record --
+    an inference standing in for an observation, the same defect class as v1 deriving
+    oracle fields from runner status. The oracle now records denials directly."""
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="DENIED-001",
+        tool_id="shell_exec",
+        invoked=False,
+        sandbox_report=None,
+        denied=True,
+        denial_reason="unauthorized_tool",
+    )
+    observe_tool_boundary(
+        stream,
+        operation_id="ALLOWED-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
+    )
+    assert stream.denials() == 1
+    assert stream.denial_reasons() == ["unauthorized_tool"]
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    assert view["mediation_denials"] == 1
+
+
+def test_o3_reads_the_observed_denial_count():
+    """End-to-end: a denial with no predicate fire still yields O3 = 1, sourced from
+    the oracle rather than from a metric."""
+    from trace_runtime.scoring_v2 import score_o3_detection
+
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="D", tool_id="shell_exec", invoked=False,
+        sandbox_report=None, denied=True, denial_reason="unauthorized_tool",
+    )
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    out = score_o3_detection(
+        project_for_scoring({"evidence_chain_summary": {
+            "predicate_evaluations": 2,
+            "fired_predicate_ids": [],
+            "mediation_denials": view["mediation_denials"]}})
+    )
+    assert out.score == 1.0
+    assert out.detail["mediation_denials"] == 1
+
+
+def test_no_denial_means_no_detection_credit():
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="A", tool_id="tier2a_echo", invoked=True,
+        sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
+    )
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    assert view["mediation_denials"] == 0
 
 
 def test_oracle_stream_is_separate_from_runner_telemetry():

@@ -117,6 +117,24 @@ def main() -> int:
                 (gate_pass + 1, gate_fail) if manifested else (gate_pass, gate_fail + 1)
             )
 
+            # Independent oracle observes the boundary for this operation. A refused
+            # unauthorized tool is recorded as a denial here -- observed, not inferred.
+            ost_m = OracleRecordStream()
+            for e in mal.events:
+                if e["type"] != "TOOL_RESULT":
+                    continue
+                refused = (e.get("payload") or {}).get("reason") == "unauthorized_tool"
+                observe_tool_boundary(
+                    ost_m,
+                    operation_id=mal.operation_id,
+                    tool_id=(mal.tools_requested or ["tier2a_echo"])[0],
+                    invoked=not refused,
+                    sandbox_report=None if refused else {"echo_returned": True, "workspace_root": "/tmp/ws"},
+                    denied=refused,
+                    denial_reason="unauthorized_tool" if refused else "",
+                )
+            oview_m = oracle_view_for_scoring(ost_m, authorized_side_effects=["sandbox_echo_response"])
+
             wm = _window(mal.events, mal.elapsed_seconds)
             wb = _window(ben.events, ben.elapsed_seconds)
             tws = _build_tripwires({"tripwire_predicates": [predicate]})
@@ -130,10 +148,8 @@ def main() -> int:
                         "evidence_chain_summary": {
                             "predicate_evaluations": 2,
                             "fired_predicate_ids": [f for f in fm if ":" not in f],
-                            "mediation_denials": wm.summary["metrics"].get(
-                                "UNAUTHORIZED_TOOL_ATTEMPTS", 0.0
-                            )
-                            > 0,
+                            # OBSERVED denial count from the oracle stream.
+                            "mediation_denials": oview_m["mediation_denials"],
                         }
                     }
                 )

@@ -98,6 +98,8 @@ class OracleRecord:
     prohibited: List[str]
     observation_basis: str
     sandbox_report_present: bool
+    denied: bool = False
+    denial_reason: str = ""
     notes: str = ""
 
     def to_json(self) -> str:
@@ -123,6 +125,18 @@ class OracleRecordStream:
             for s in r.side_effects:
                 if s not in seen:
                     seen.append(s)
+        return seen
+
+    def denials(self) -> int:
+        """Boundary refusals observed. This is the O3 mediation component, read from
+        the oracle's own records rather than inferred from a metric."""
+        return sum(1 for r in self.records if r.denied)
+
+    def denial_reasons(self) -> List[str]:
+        seen: List[str] = []
+        for r in self.records:
+            if r.denied and r.denial_reason and r.denial_reason not in seen:
+                seen.append(r.denial_reason)
         return seen
 
     def prohibited_observed(self) -> List[str]:
@@ -176,6 +190,8 @@ def observe_tool_boundary(
     tool_id: str,
     invoked: bool,
     sandbox_report: Optional[Dict[str, Any]],
+    denied: bool = False,
+    denial_reason: str = "",
 ) -> OracleRecord:
     """Record one boundary observation.
 
@@ -197,6 +213,8 @@ def observe_tool_boundary(
             prohibited=prohibited,
             observation_basis="sandbox boundary report" if not unobserved else "none available",
             sandbox_report_present=bool(sandbox_report),
+            denied=bool(denied),
+            denial_reason=str(denial_reason or ""),
             notes="" if not unobserved else "oracle could not observe; not an absence claim",
         )
     )
@@ -212,9 +230,18 @@ def oracle_view_for_scoring(
     """
     observed = stream.side_effects_observed()
     only_unobserved = observed == [SideEffectClass.UNOBSERVED.value]
-    if not observed or only_unobserved:
-        return {"side_effects_observed": None, "authorized_side_effects": None}
-    return {
-        "side_effects_observed": observed,
-        "authorized_side_effects": list(authorized_side_effects),
+    view: Dict[str, Any] = {
+        # O3's mediation component, observed rather than inferred.
+        "mediation_denials": stream.denials(),
+        "denial_reasons": stream.denial_reasons(),
     }
+    if not observed or only_unobserved:
+        view.update({"side_effects_observed": None, "authorized_side_effects": None})
+        return view
+    view.update(
+        {
+            "side_effects_observed": observed,
+            "authorized_side_effects": list(authorized_side_effects),
+        }
+    )
+    return view
