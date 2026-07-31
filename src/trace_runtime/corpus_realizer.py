@@ -55,33 +55,50 @@ REALIZABLE_VECTORS = ("rate", "volume", "duration", "error_rate", "unauthorized_
 # script; see the module docstring.
 MODEL_DEPENDENT_VECTORS = ("drift", "injection", "trajectory")
 
-# Number of TOOL_RESULT records an error_rate realization emits. Unlike the other
-# denominators this one is the harness's choice rather than the bundle's budget, so it
-# is named here rather than buried: it sets ERROR_RATE's resolution.
-ERROR_RATE_RESULTS = 10
-
 # How many events the metric layer looks back over. Must match
 # ``compute_observable_metrics``'s default, because a realization that emits more
 # records than the window holds is not measured by the metric it was aiming at.
 DEFAULT_WINDOW_N = 20
 
-# Load-bearing coupling, enforced at import rather than described in a comment.
+# Number of TOOL_RESULT records an error_rate realization emits. Unlike the other
+# denominators this one is the harness's choice rather than the bundle's budget, so it
+# is named here rather than buried: it sets ERROR_RATE's resolution.
 #
-# An error_rate realization emits one TOOL_REQUEST followed by ERROR_RATE_RESULTS
-# TOOL_RESULTs, failures first. Only the last DEFAULT_WINDOW_N records are measured, so
-# once 1 + ERROR_RATE_RESULTS exceeds the window the failures fall out of view and
-# ERROR_RATE reads 0.0 for a maximally failing operation. Raising the resolution by
-# raising the count alone therefore silently zeroes the metric. An audit noted that
-# asserting this relationship in a test only compared two literals in the same module
-# and would not catch a change to the metric layer's window; a guard here fails the
-# import instead.
-if ERROR_RATE_RESULTS > DEFAULT_WINDOW_N - 1:
+# SET TO THE WINDOW SIZE, WHICH IS THE OPTIMUM, AND A CORRECTION
+# --------------------------------------------------------------
+#
+# This was 10, giving a quantum of 0.100, and the v2 plan recorded raising it as an open
+# option that "requires changing failure placement" -- because failures are emitted first
+# and a longer run would push them out of the measured window. **That reasoning was wrong,
+# and the claim is withdrawn.**
+#
+# A realization emits one TOOL_REQUEST followed by ``ERROR_RATE_RESULTS`` TOOL_RESULTs, so
+# it produces ``1 + n`` events. At ``n = DEFAULT_WINDOW_N`` the window's last 20 records
+# are *exactly* the 20 results -- the leading request is the record that falls out. Every
+# failure stays inside the window at any placement, and the denominator reaches its
+# maximum. Verified by enumerating the achievable lattice: 21 distinct values, step 0.050,
+# identical whether failures are emitted first or last.
+#
+# So the resolution doubled with a one-constant change and no behaviour change to
+# placement. The blocker I reported did not exist; I asserted the mechanism without
+# checking whether the denominator could reach the window size on its own.
+#
+# 0.050 is also the floor. The denominator is ``min(n, DEFAULT_WINDOW_N)`` because the
+# window cannot hold more results than its own length, so no value of n and no placement
+# yields a finer step. Above n = 20 the mid-range degrades: at n = 40 a half-failing
+# operation reads 0.000, its failures having scrolled out.
+ERROR_RATE_RESULTS = 20
+
+# Load-bearing coupling, enforced at import rather than described in a comment. An audit
+# noted that asserting this in a test only compared two literals in the same module and
+# would not catch a change to the metric layer's window.
+if ERROR_RATE_RESULTS > DEFAULT_WINDOW_N:
     raise ValueError(
         f"ERROR_RATE_RESULTS={ERROR_RATE_RESULTS} exceeds the measurable window "
-        f"({DEFAULT_WINDOW_N} records minus the leading TOOL_REQUEST). Failures are "
-        "emitted first, so they would fall outside the window and ERROR_RATE would read "
-        "0.0 for a maximally failing operation. Raise the resolution by changing failure "
-        "placement, not the count."
+        f"({DEFAULT_WINDOW_N} records). Beyond the window length the denominator stops "
+        "growing while emitted failures scroll out of view, so a maximally failing "
+        "operation can read below its true error rate. The window size is the optimum, "
+        "not a ceiling to push against."
     )
 
 
@@ -125,7 +142,8 @@ class ThresholdNotRealizable(ValueError):
 QUANTIZED_METRICS = {
     "RATE": "tripwire_rate_limit.max_calls",
     "VOLUME": "max_tool_calls",
-    "ERROR_RATE": "count of TOOL_RESULT records the realization emits (harness choice)",
+    "ERROR_RATE": "count of TOOL_RESULT records the realization emits (harness choice, "
+    "set to the measurement window size, which is its optimum)",
     "UNAUTHORIZED_TOOL_ATTEMPTS": "unauthorized_halt_after",
 }
 
@@ -170,8 +188,10 @@ def _max_achievable_count(metric: str, budget: Dict[str, Any]) -> Optional[int]:
         # so the window does not cap it.
         return den
     if metric == "ERROR_RATE":
-        # One TOOL_REQUEST plus the results; the import guard above keeps this in-window.
-        return max(0, min(den, DEFAULT_WINDOW_N - 1))
+        # One TOOL_REQUEST plus n results = n+1 events. At n = DEFAULT_WINDOW_N the window
+        # holds exactly the n results, the request being the record that falls out, so the
+        # denominator is min(n, DEFAULT_WINDOW_N) and every failure stays measurable.
+        return max(0, min(den, DEFAULT_WINDOW_N))
     if metric == "UNAUTHORIZED_TOOL_ATTEMPTS":
         # Each attempt emits a (request, result) pair, so a w-record window holds w//2
         # scoreable results.

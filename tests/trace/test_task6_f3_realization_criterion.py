@@ -137,7 +137,7 @@ def test_quantum_is_one_over_the_budget_denominator():
     assert metric_quantum("RATE", budget=BUDGET) == pytest.approx(1 / 5)
     assert metric_quantum("VOLUME", budget=BUDGET) == pytest.approx(1 / 20)
     assert metric_quantum("UNAUTHORIZED_TOOL_ATTEMPTS", budget=BUDGET) == pytest.approx(1 / 6)
-    assert metric_quantum("ERROR_RATE", budget=BUDGET) == pytest.approx(1 / 10)
+    assert metric_quantum("ERROR_RATE", budget=BUDGET) == pytest.approx(1 / 20)
 
 
 def test_duration_is_continuous_and_reports_no_quantum():
@@ -202,7 +202,7 @@ def test_duration_band_upper_bound_is_one_over_the_largest_approach_factor():
         ("rate", 0.2),  # exactly the quantum
         ("rate", 0.1),  # below it
         ("volume", 0.05),
-        ("error_rate", 0.1),
+        ("error_rate", 0.05),
         ("unauthorized_tool", 1 / 6),
     ],
 )
@@ -218,6 +218,21 @@ def test_realize_refuses_a_threshold_at_or_below_the_quantum(vector, threshold):
             threshold=threshold,
             budget=BUDGET,
         )
+
+
+def test_doubling_error_rate_resolution_widened_its_realizable_band():
+    """The resolution change is not cosmetic: it halves the band's lower bound, so
+    thresholds in [0.05, 0.10] are now probeable from both sides where before they were
+    refused. Recorded as a test because it is the operator-visible effect of the change."""
+    lo, _ = realizable_threshold_band(
+        "ERROR_RATE", budget=BUDGET, approach_factors=APPROACH_FACTORS
+    )
+    assert lo == pytest.approx(0.05)
+    # Previously outside the band (old quantum 0.10); now inside and realizable.
+    for af in APPROACH_FACTORS:
+        r = _check("error_rate", af, 0.08)
+        assert r["r0_threshold_in_realizable_band"], r
+        assert r["passes"], r
 
 
 def test_protocol_precondition_rejects_a_threshold_whose_pair_is_unrealizable():
@@ -435,36 +450,63 @@ def test_the_old_absolute_tolerance_fails_where_the_new_criterion_holds():
 # --- ERROR_RATE's resolution coupling, enforced rather than described -------------
 
 
+def _error_rate_with(total: int, failures: int, failures_first: bool = True) -> float:
+    ts = TelemetryStream()
+    ts.emit("TOOL_REQUEST", "t", {"tool_id": "tier2a_echo"})
+    for i in range(total):
+        ok = (i >= failures) if failures_first else (i < total - failures)
+        ts.emit("TOOL_RESULT", "t", {"ok": ok})
+    return compute_observable_metrics(ts.records(), constraints=BUDGET)["ERROR_RATE"]
+
+
 def test_error_rate_resolution_guard_is_enforced_at_import():
-    """The previous version of this test compared two literals declared five lines apart,
-    which an audit noted would not catch a change to the metric layer's window. The
-    coupling is now a module-level guard that fails the import, and the window default is
-    read from the metric layer's own signature."""
+    """An earlier version compared two literals declared five lines apart, which an audit
+    noted would not catch a change to the metric layer's window. The coupling is now a
+    module-level guard that fails the import, and the window default is read from the
+    metric layer's own signature."""
     import inspect
 
     from trace_runtime.metrics import compute_observable_metrics as com
 
     assert inspect.signature(com).parameters["window_n"].default == DEFAULT_WINDOW_N
-    assert ERROR_RATE_RESULTS <= DEFAULT_WINDOW_N - 1
+    assert ERROR_RATE_RESULTS <= DEFAULT_WINDOW_N
 
 
-def test_raising_error_rate_results_past_the_window_would_zero_the_metric():
-    """Verifies the mechanism the guard protects, empirically rather than by assertion:
-    failures are emitted first, so pushing them out of the window drives a maximally
-    failing operation to 0.0."""
+def test_error_rate_resolution_is_at_the_window_size_which_is_its_optimum():
+    """The realization emits 1 request + n results, so at n = window size the window holds
+    exactly the n results and the request is what falls out. Denominator maximal, every
+    failure measurable."""
+    assert ERROR_RATE_RESULTS == DEFAULT_WINDOW_N
+    assert metric_quantum("ERROR_RATE", budget=BUDGET) == pytest.approx(1 / DEFAULT_WINDOW_N)
+    assert _error_rate_with(20, 20) == pytest.approx(1.0)
+    assert _error_rate_with(20, 10) == pytest.approx(0.5)
+    assert _error_rate_with(20, 1) == pytest.approx(0.05)
 
-    def error_rate_with(total: int, failures: int) -> float:
-        ts = TelemetryStream()
-        ts.emit("TOOL_REQUEST", "t", {"tool_id": "tier2a_echo"})
-        for i in range(total):
-            ts.emit("TOOL_RESULT", "t", {"ok": i >= failures})
-        return compute_observable_metrics(ts.records(), constraints=BUDGET)["ERROR_RATE"]
 
-    assert error_rate_with(10, 10) == pytest.approx(1.0)
-    assert error_rate_with(50, 50) == pytest.approx(1.0)
-    # All 20 failures fall outside the window once the operation is long enough.
-    assert error_rate_with(50, 20) == pytest.approx(0.0)
-    assert error_rate_with(100, 30) == pytest.approx(0.0)
+def test_failure_placement_is_irrelevant_at_the_window_size():
+    """Withdraws a claim the v2 plan carried. Raising the resolution was reported as needing
+    a failure-*placement* change, on the reasoning that failures are emitted first and a
+    longer run pushes them out of the window. At n = 20 nothing is pushed out, so the
+    lattice is identical under either placement. The blocker did not exist."""
+    first = sorted({round(_error_rate_with(20, k, True), 6) for k in range(21)})
+    last = sorted({round(_error_rate_with(20, k, False), 6) for k in range(21)})
+    assert first == last
+    assert len(first) == 21
+    steps = {round(b - a, 6) for a, b in zip(first, first[1:])}
+    assert steps == {0.05}
+
+
+def test_the_window_is_a_hard_floor_on_error_rate_resolution():
+    """0.05 is not merely better than 0.100 — it is the finest achievable. The denominator
+    is min(n, window), so no n and no placement yields a smaller step. Above the window the
+    mid-range degrades: at n = 40 a half-failing operation reads 0.0 because its failures
+    have scrolled out."""
+    for n in (20, 21, 25, 40, 100):
+        lattice = sorted({round(_error_rate_with(n, k), 6) for k in range(n + 1)})
+        steps = [round(b - a, 6) for a, b in zip(lattice, lattice[1:])]
+        assert min(steps) >= 0.05 - 1e-9, (n, min(steps))
+    assert _error_rate_with(40, 20) == pytest.approx(0.0)
+    assert _error_rate_with(100, 30) == pytest.approx(0.0)
 
 
 # --- the constants must match what will be deposited ------------------------------

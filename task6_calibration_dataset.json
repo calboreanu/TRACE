@@ -168,7 +168,7 @@
       "metric": "ERROR_RATE",
       "approach_factor": 0.9,
       "recalibrated_threshold": 0.510487,
-      "realized_value": 0.5,
+      "realized_value": 0.45,
       "over_threshold": false,
       "expected_over": false,
       "consistent": true
