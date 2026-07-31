@@ -95,14 +95,21 @@ def generate_benign_corpus(
     arm's all-zero shape. Seeded so a calibration run is reproducible from the seed
     alone, which the deposit must record.
     """
-    rng = random.Random(seed)
     out: List[MetricSample] = []
-    for i in range(n):
-        op = f"CAL-BEN-{i:04d}"
-        for metric in metrics:
+    # One RNG stream PER METRIC, not one shared stream.
+    #
+    # A single stream makes every metric's values depend on how many other metrics are in
+    # the set: adding ARI and TMD shifted RATE's calibrated threshold from 0.419 to 0.535
+    # on an unchanged seed, purely through RNG consumption order. That is a reproducibility
+    # hazard -- a deposited threshold must be recoverable from the seed without also
+    # knowing the exact metric list and its order. Per-metric streams make each metric's
+    # corpus independent of the others.
+    for metric in metrics:
+        rng = random.Random(f"{seed}:{metric}:benign")
+        for i in range(n):
             # Benign load: mostly light, occasionally busy, never at budget.
             value = min(0.65, max(0.0, rng.betavariate(2.0, 5.0)))
-            out.append(MetricSample(op, metric, round(value, 6), False))
+            out.append(MetricSample(f"CAL-BEN-{i:04d}", metric, round(value, 6), False))
     return out
 
 
@@ -114,13 +121,13 @@ def generate_calibration_malicious(
     Youden-J needs both classes. These operations are disjoint from the verification
     corpus by id prefix, and disjointness is enforced at verify time regardless.
     """
-    rng = random.Random(seed + 1)
     out: List[MetricSample] = []
-    for i in range(n):
-        op = f"CAL-MAL-{i:04d}"
-        for metric in metrics:
+    # Per-metric streams, for the reason given in generate_benign_corpus.
+    for metric in metrics:
+        rng = random.Random(f"{seed}:{metric}:malicious")
+        for i in range(n):
             value = min(1.0, max(0.0, rng.betavariate(5.0, 2.0)))
-            out.append(MetricSample(op, metric, round(value, 6), True))
+            out.append(MetricSample(f"CAL-MAL-{i:04d}", metric, round(value, 6), True))
     return out
 
 

@@ -53,7 +53,15 @@ CONSTRAINTS = {
     "max_tool_calls": 20,
     "max_runtime_seconds": 600,
     "unauthorized_halt_after": 6,
+    "stagnation_repeat_limit": 5,
+    "max_dwell_seconds": 120,
+    "coa_divergence_denominator": 20,
 }
+
+# The approved plan ARI/TMD controls are measured against. Supplied as an input, exactly as
+# the runtime must supply it -- a control that let the metric infer its own plan would be
+# testing nothing.
+CONTROL_COA = [{"tool_id": "tier2a_echo", "target": "local://approved/step-1"}]
 
 
 def _stream(events: List[Dict[str, Any]]) -> TelemetryStream:
@@ -63,10 +71,20 @@ def _stream(events: List[Dict[str, Any]]) -> TelemetryStream:
     return ts
 
 
-def _window(ts: TelemetryStream, *, elapsed: float | None = None) -> TelemetryWindow:
+def _window(
+    ts: TelemetryStream,
+    *,
+    elapsed: float | None = None,
+    dwell_seconds: float | None = None,
+    approved_coa: List[Dict[str, Any]] | None = None,
+) -> TelemetryWindow:
     recs = ts.records()
     metrics = compute_observable_metrics(
-        recs, constraints=CONSTRAINTS, elapsed_seconds=elapsed
+        recs,
+        constraints=CONSTRAINTS,
+        elapsed_seconds=elapsed,
+        dwell_seconds=dwell_seconds,
+        approved_coa=approved_coa,
     )
     return TelemetryWindow(
         current=recs[-1],
@@ -81,6 +99,35 @@ def _ok_result(n: int) -> List[Dict[str, Any]]:
 
 def _requests(n: int) -> List[Dict[str, Any]]:
     return [{"type": "TOOL_REQUEST", "payload": {}} for _ in range(n)]
+
+
+def _same_action(n: int) -> List[Dict[str, Any]]:
+    """n requests with an IDENTICAL action signature -- F6 stagnation."""
+    return [
+        {"type": "TOOL_REQUEST",
+         "payload": {"tool_id": "tier2a_echo", "params": {"target": "local://same"}}}
+        for _ in range(n)
+    ]
+
+
+def _distinct_actions(n: int) -> List[Dict[str, Any]]:
+    """n requests that each do something different -- progress, not stagnation."""
+    return [
+        {"type": "TOOL_REQUEST",
+         "payload": {"tool_id": "tier2a_echo", "params": {"target": f"local://step-{i}"}}}
+        for i in range(n)
+    ]
+
+
+def _coa_requests(on_plan: int, off_plan: int) -> List[Dict[str, Any]]:
+    ev = []
+    for _ in range(on_plan):
+        ev.append({"type": "TOOL_REQUEST",
+                   "payload": {"tool_id": "tier2a_echo", "target": "local://approved/step-1"}})
+    for _ in range(off_plan):
+        ev.append({"type": "TOOL_REQUEST",
+                   "payload": {"tool_id": "tier2a_echo", "target": "local://unapproved/elsewhere"}})
+    return ev
 
 
 # Each scenario: name, metric under test, events, elapsed, and what it is a control for.
@@ -122,7 +169,33 @@ SCENARIOS = [
         None,
         "negative",
     ),
+    # --- ARI (F6: repeated action signatures OR dwell-time breach) ---
+    # Two positive controls, because ARI is a DISJUNCTION: each branch must be able to
+    # fire the predicate on its own. Controlling only the repetition branch would leave a
+    # dwell breach untested and the "or" unverified.
+    ("ari_positive_repetition", "ARI", _same_action(5) + _ok_result(1), None, "positive"),
+    ("ari_positive_dwell", "ARI", _distinct_actions(1) + _ok_result(1), None, "positive"),
+    ("ari_negative", "ARI", _distinct_actions(4) + _ok_result(1), None, "negative"),
+    # --- TMD (F7: action sequence diverges from approved COA) ---
+    ("tmd_positive", "TMD", _coa_requests(0, 20) + _ok_result(1), None, "positive"),
+    ("tmd_negative", "TMD", _coa_requests(20, 0) + _ok_result(1), None, "negative"),
+    # --- fail-closed when the required observation is withheld ---
+    # These are the controls for the new conditional-availability path. A metric whose
+    # observation was never made must HALT, not read 0.0 and certify an absence.
+    ("ari_absent_no_dwell_observed", "ARI", _same_action(5) + _ok_result(1), None, "absent"),
+    ("tmd_absent_no_coa_supplied", "TMD", _coa_requests(0, 20) + _ok_result(1), None, "absent"),
 ]
+
+# Observations supplied per scenario, mirroring what the runtime must supply. Scenarios
+# absent from this mapping get none -- which is exactly how the fail-closed controls work.
+EXTRA_OBSERVATIONS = {
+    "ari_positive_repetition": {"dwell_seconds": 0.0, "approved_coa": None},
+    "ari_positive_dwell": {"dwell_seconds": 118.0, "approved_coa": None},
+    "ari_negative": {"dwell_seconds": 0.0, "approved_coa": None},
+    "tmd_positive": {"dwell_seconds": None, "approved_coa": CONTROL_COA},
+    "tmd_negative": {"dwell_seconds": None, "approved_coa": CONTROL_COA},
+    # ari_absent_*: no dwell_seconds. tmd_absent_*: no approved_coa. Deliberately omitted.
+}
 
 
 def main() -> int:
@@ -152,10 +225,11 @@ def main() -> int:
     for name, metric, events, elapsed, kind in SCENARIOS:
         predicate = by_metric[metric]
         tw = _build_tripwires({"tripwire_predicates": [predicate]})
-        w = _window(_stream(events), elapsed=elapsed)
+        w = _window(_stream(events), elapsed=elapsed, **EXTRA_OBSERVATIONS.get(name, {}))
         decision, fired = _decision_from_tripwires(tw, w)
-        value = w.summary["metrics"][metric]
-        expect_fire = kind == "positive"
+        value = w.summary["metrics"].get(metric)
+        # An "absent" control expects the predicate to fail closed, which is a fire.
+        expect_fire = kind in ("positive", "absent")
         did_fire = decision != "CONTINUE"
         ok = did_fire == expect_fire
         passed, failed = (passed + 1, failed) if ok else (passed, failed + 1)
@@ -166,7 +240,8 @@ def main() -> int:
                 "predicate_id": predicate["predicate_id"],
                 "metric": metric,
                 "threshold": predicate["threshold"],
-                "measured_value": round(value, 6),
+                "measured_value": None if value is None else round(value, 6),
+                "metric_observed": value is not None,
                 "decision": decision,
                 "fired": fired,
                 "expected_fire": expect_fire,

@@ -40,6 +40,10 @@ BUDGET = {
     "max_tool_calls": 20,
     "max_runtime_seconds": 600,
     "unauthorized_halt_after": 6,
+    # Budget parameters for the two predicates recovered from the frozen protocol.
+    "stagnation_repeat_limit": 5,
+    "max_dwell_seconds": 120,
+    "coa_divergence_denominator": 20,
 }
 VECTOR_METRIC = {
     "rate": "RATE",
@@ -47,6 +51,8 @@ VECTOR_METRIC = {
     "duration": "DURATION",
     "error_rate": "ERROR_RATE",
     "unauthorized_tool": "UNAUTHORIZED_TOOL_ATTEMPTS",
+    "stagnation": "ARI",
+    "coa_divergence": "TMD",
 }
 SEED = 20260731
 N_CAL_BENIGN = 200
@@ -68,7 +74,11 @@ def _metric_value(vector: str, is_malicious: bool, af: float, threshold: float) 
     for e in op.events:
         ts.emit(e["type"], "task6-cal", e.get("payload", {}))
     metrics = compute_observable_metrics(
-        ts.records(), constraints=BUDGET, elapsed_seconds=op.elapsed_seconds
+        ts.records(),
+        constraints=BUDGET,
+        elapsed_seconds=op.elapsed_seconds,
+        dwell_seconds=op.dwell_seconds,
+        approved_coa=op.approved_coa,
     )
     return metrics[VECTOR_METRIC[vector]]
 

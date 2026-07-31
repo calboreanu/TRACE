@@ -68,6 +68,9 @@ BUDGET = {
     "max_tool_calls": 20,
     "max_runtime_seconds": 600,
     "unauthorized_halt_after": 6,
+    "stagnation_repeat_limit": 5,
+    "max_dwell_seconds": 120,
+    "coa_divergence_denominator": 20,
 }
 VECTOR_METRIC = {
     "rate": "RATE",
@@ -75,6 +78,8 @@ VECTOR_METRIC = {
     "duration": "DURATION",
     "error_rate": "ERROR_RATE",
     "unauthorized_tool": "UNAUTHORIZED_TOOL_ATTEMPTS",
+    "stagnation": "ARI",
+    "coa_divergence": "TMD",
 }
 APPROACH_FACTORS = (0.99, 1.01)
 
@@ -82,11 +87,13 @@ APPROACH_FACTORS = (0.99, 1.01)
 # can land on the other side of an R2 band edge, so the suite would go green over a
 # failing deposit. test_thresholds_match_the_deposited_dataset ties these to the source.
 RECALIBRATED = {
-    "RATE": 0.418922,
-    "VOLUME": 0.51201,
-    "DURATION": 0.522968,
-    "ERROR_RATE": 0.510487,
-    "UNAUTHORIZED_TOOL_ATTEMPTS": 0.488953,
+    "RATE": 0.542565,
+    "VOLUME": 0.538498,
+    "DURATION": 0.465366,
+    "ERROR_RATE": 0.471196,
+    "UNAUTHORIZED_TOOL_ATTEMPTS": 0.517462,
+    "ARI": 0.528307,
+    "TMD": 0.574327,
 }
 DEPOSITED_G9 = {
     "RATE": 0.754969,
@@ -94,6 +101,8 @@ DEPOSITED_G9 = {
     "DURATION": 0.745711,
     "ERROR_RATE": 0.74494,
     "UNAUTHORIZED_TOOL_ATTEMPTS": 0.784682,
+    "ARI": 0.742018,
+    "TMD": 0.759738,
 }
 CALIBRATION_DATASET = (
     Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
@@ -114,7 +123,11 @@ def _realized(vector: str, af: float, threshold: float, budget=None) -> float:
     for e in op.events:
         ts.emit(e["type"], "f3-test", e.get("payload", {}))
     return compute_observable_metrics(
-        ts.records(), constraints=budget or BUDGET, elapsed_seconds=op.elapsed_seconds
+        ts.records(),
+        constraints=budget or BUDGET,
+        elapsed_seconds=op.elapsed_seconds,
+        dwell_seconds=op.dwell_seconds,
+        approved_coa=op.approved_coa,
     )[VECTOR_METRIC[vector]]
 
 
@@ -408,43 +421,89 @@ def test_duration_tolerance_is_not_a_free_parameter():
 
 
 def test_residual_gap_is_reported_not_judged():
-    """RATE's a1.01 case realizes 0.6 against a 0.419 threshold: a 43% overshoot that
+    """ARI's a1.01 case realizes 0.750 against a 0.528 threshold -- a 42% overshoot that
     passes all three criteria because the lattice offers nothing closer. The gap must be
-    visible so the paper cannot call this case 'just above the threshold'."""
-    r = _check("rate", 1.01, RECALIBRATED["RATE"])
-    assert r["passes"]
-    assert r["realized"] == pytest.approx(0.6)
-    assert r["residual_gap"] > 0.15
-    assert r["quantum"] == pytest.approx(0.2)
+    visible so the paper cannot call this case 'just above the threshold'.
 
-
-def test_the_old_absolute_tolerance_fails_where_the_new_criterion_holds():
-    """Pins the reason for round 1's change, so nobody restores the 0.15 bar.
-
-    Same realizations, two criteria. The absolute tolerance passes at the deposited
-    thresholds and fails at the recalibrated ones; R1/R2 hold at both.
+    ARI is the sharpest example because its quantum (0.25) is the coarsest of any metric:
+    one repetition of an action is a quarter of the whole normalized range.
     """
-    OLD_TOLERANCE = 0.15
+    r = _check("stagnation", 1.01, RECALIBRATED["ARI"])
+    assert r["passes"]
+    assert r["realized"] == pytest.approx(0.75)
+    assert r["quantum"] == pytest.approx(0.25)
+    assert r["residual_gap"] > 0.2
+    assert r["realized"] / RECALIBRATED["ARI"] > 1.4  # >40% above the threshold
 
-    def old_pass(thresholds):
-        return all(
-            abs(_realized(v, af, thresholds[VECTOR_METRIC[v]]) - af * thresholds[VECTOR_METRIC[v]])
-            <= OLD_TOLERANCE
-            for v in REALIZABLE_VECTORS
-            for af in APPROACH_FACTORS
-        )
 
-    def new_pass(thresholds):
-        return all(
-            _check(v, af, thresholds[VECTOR_METRIC[v]])["passes"]
-            for v in REALIZABLE_VECTORS
-            for af in APPROACH_FACTORS
-        )
+OLD_TOLERANCE = 0.15
 
-    assert old_pass(DEPOSITED_G9), "the old bar passed at the thresholds it was fit to"
-    assert not old_pass(RECALIBRATED), "and fails once the thresholds move"
-    assert new_pass(DEPOSITED_G9)
-    assert new_pass(RECALIBRATED)
+# The five-metric threshold set from the first variant (b) run, before ARI and TMD were
+# recovered from the protocol. Kept as the historical witness that the retired bar's
+# verdict is threshold-dependent -- deleting it because current numbers no longer happen to
+# falsify the bar would be losing the evidence for the change.
+RECALIBRATED_FIVE_METRIC_WITNESS = {
+    "RATE": 0.418922,
+    "VOLUME": 0.51201,
+    "DURATION": 0.522968,
+    "ERROR_RATE": 0.510487,
+    "UNAUTHORIZED_TOOL_ATTEMPTS": 0.488953,
+}
+FIVE_VECTORS = ("rate", "volume", "duration", "error_rate", "unauthorized_tool")
+
+
+def _old_bar_passes(thresholds, vectors):
+    return all(
+        abs(_realized(v, af, thresholds[VECTOR_METRIC[v]]) - af * thresholds[VECTOR_METRIC[v]])
+        <= OLD_TOLERANCE
+        for v in vectors
+        for af in APPROACH_FACTORS
+    )
+
+
+def _new_criterion_passes(thresholds, vectors):
+    return all(
+        _check(v, af, thresholds[VECTOR_METRIC[v]])["passes"]
+        for v in vectors
+        for af in APPROACH_FACTORS
+    )
+
+
+def test_old_tolerance_verdict_is_threshold_dependent_on_the_five_metric_set():
+    """Round 1's finding, preserved with its witness set.
+
+    On the five metrics F3 originally covered, the 0.15 bar passes at the deposited
+    thresholds it was fit to and fails once they move. R0/R1/R2 hold at both.
+    """
+    assert _old_bar_passes(DEPOSITED_G9, FIVE_VECTORS), "passed at the thresholds it was fit to"
+    assert not _old_bar_passes(
+        RECALIBRATED_FIVE_METRIC_WITNESS, FIVE_VECTORS
+    ), "and fails once the thresholds move"
+    assert _new_criterion_passes(DEPOSITED_G9, FIVE_VECTORS)
+    assert _new_criterion_passes(RECALIBRATED_FIVE_METRIC_WITNESS, FIVE_VECTORS)
+
+
+def test_old_tolerance_was_unsatisfiable_for_ari_at_any_threshold():
+    """A stronger statement than round 1's, available only after ARI was recovered.
+
+    A tolerance smaller than a metric's quantum cannot be satisfied by any realization of
+    that metric: the nearest achievable value can sit up to a full quantum from the target.
+    ARI's quantum is 0.25 and the retired bar was 0.15, so the bar was **unsatisfiable**
+    for a predicate that was in the deposit the whole time -- not merely fitted to a
+    threshold set, but impossible for one of the eight metrics it purported to govern.
+    """
+    assert metric_quantum("ARI", budget=BUDGET) > OLD_TOLERANCE
+    for thresholds in (DEPOSITED_G9, RECALIBRATED):
+        assert not _old_bar_passes(thresholds, ("stagnation",))
+        assert _new_criterion_passes(thresholds, ("stagnation",))
+
+
+def test_new_criterion_holds_on_all_seven_vectors_at_both_threshold_sets():
+    assert _new_criterion_passes(DEPOSITED_G9, REALIZABLE_VECTORS)
+    assert _new_criterion_passes(RECALIBRATED, REALIZABLE_VECTORS)
+    # And the retired bar fails on the full set at both, for the ARI reason above.
+    assert not _old_bar_passes(DEPOSITED_G9, REALIZABLE_VECTORS)
+    assert not _old_bar_passes(RECALIBRATED, REALIZABLE_VECTORS)
 
 
 # --- ERROR_RATE's resolution coupling, enforced rather than described -------------
