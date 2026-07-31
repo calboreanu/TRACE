@@ -231,6 +231,22 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
         }
         assert "PRDS" not in metrics
 
+    summary = evidence_chain_summary(
+        tmp_path / "evidence" / "evidence.jsonl",
+        expected_bundle_hash=bundle["bundle_hash"],
+        evidence_public_key=tmp_path / "evidence-public.pem",
+    )
+    assert summary["predicate_evaluations"] == 14
+    assert summary["fired_predicate_ids"] == []
+    assert summary["metric_unavailable_predicate_ids"] == []
+    assert summary["mediation_denials"] == 0
+    outcome = score_o3_detection(
+        project_for_scoring({"evidence_chain_summary": summary})
+    )
+    assert outcome.score == 0.0
+    assert not outcome.is_failure_for_missing_evidence
+    assert outcome.basis == "observed: no armed predicate fire and no mediation denial"
+
 
 def test_signed_unexercised_policy_filters_only_declared_predicates():
     bundle = {
