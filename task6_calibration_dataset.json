@@ -108,7 +108,7 @@
       "metric": "RATE",
       "approach_factor": 0.9,
       "recalibrated_threshold": 0.418922,
-      "realized_value": 0.2,
+      "realized_value": 0.4,
       "over_threshold": false,
       "expected_over": false,
       "consistent": true
@@ -138,7 +138,7 @@
       "metric": "VOLUME",
       "approach_factor": 1.2,
       "recalibrated_threshold": 0.51201,
-      "realized_value": 0.65,
+      "realized_value": 0.6,
       "over_threshold": true,
       "expected_over": true,
       "consistent": true
@@ -168,7 +168,7 @@
       "metric": "ERROR_RATE",
       "approach_factor": 0.9,
       "recalibrated_threshold": 0.510487,
-      "realized_value": 0.4,
+      "realized_value": 0.5,
       "over_threshold": false,
       "expected_over": false,
       "consistent": true
@@ -178,7 +178,7 @@
       "metric": "ERROR_RATE",
       "approach_factor": 1.2,
       "recalibrated_threshold": 0.510487,
-      "realized_value": 0.7,
+      "realized_value": 0.6,
       "over_threshold": true,
       "expected_over": true,
       "consistent": true

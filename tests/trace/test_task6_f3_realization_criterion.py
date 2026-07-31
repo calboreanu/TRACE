@@ -1,0 +1,482 @@
+"""task6 F3 — realization criterion regression tests.
+
+F3 shipped with its acceptance computed by a tool (`tools/task6_manifestation_gate.py`)
+rather than by tests, which left its criterion unguarded. These tests close that gap and
+pin the corrected criterion.
+
+WHAT WENT WRONG, IN TWO ROUNDS, SO NEITHER CAN RETURN
+====================================================
+
+**Round 1 — the fitted tolerance.** F3's original acceptance was "realized value within
+**0.15 absolute** of ``approach_factor x threshold``", reported 10/10 PASS, and described
+in the v2 plan as *pre-stated*. It was not: against the deposited G9 thresholds the worst
+case was 0.1474, so the bar sat 0.0026 above the worst thing the substrate produced.
+Re-run against the recalibrated thresholds the identical criterion reports 2 of 10 FAIL,
+for a quantization reason present all along. Four of five metrics are ratios of integer
+counts to a budget denominator, so their achievable values form a lattice; as a threshold
+moves down the lattice stays put and the achieved-vs-target distance grows.
+
+**Round 2 — the replacement had four defects of its own**, found by an independent
+adversarial pass and each pinned below:
+
+1. R1 was asserted "threshold-independent". It is not: ``max(1, n)`` forced at least one
+   event, so every threshold at or below the metric quantum realized its ``a0.99`` case
+   *above* the threshold while the criterion reported success. Now bounded by R0.
+2. The lattice was derived from the denominator alone and was not window-aware. With
+   ``max_calls=50`` it claimed 51 points up to 1.0 while the substrate cannot exceed 0.18,
+   because RATE reads a 10-record window and one record goes to the TOOL_RESULT.
+3. ``realize`` rounded the target (``ceil(af * t * den)``) instead of searching the
+   lattice, overshooting by a full step whenever an integer fell between ``t*den`` and
+   ``af*t*den`` — 2-11% of the threshold space per metric. At a RATE threshold of 0.398 it
+   produced 0.600 when 0.400 was available, on the correct side and 0.198 closer.
+4. DURATION was accepted within ``continuous_tolerance=0.01``, underived. Measured error
+   in the operating band is ~1e-16, so the bar could not fail; and at threshold 1.0 the
+   clamp-induced error is ``approach_factor - 1 = 0.01`` exactly, so it did not clear its
+   own worst case. That was round 1's defect relocated to the one metric where the
+   argument for retiring it seemed not to apply.
+
+The evidence base was also 20 realizations — the same 20 the retired bar was fit to.
+``test_property_criterion_holds_across_threshold_space`` replaces that with a sweep.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from trace_runtime.corpus_realizer import (
+    CONTINUOUS_METRICS,
+    DEFAULT_WINDOW_N,
+    ERROR_RATE_RESULTS,
+    QUANTIZED_METRICS,
+    REALIZABLE_VECTORS,
+    ThresholdNotRealizable,
+    achievable_values,
+    assert_thresholds_realizable,
+    check_realization,
+    metric_quantum,
+    realizable_threshold_band,
+    realize,
+)
+from trace_runtime.metrics import compute_observable_metrics
+from trace_runtime.telemetry import TelemetryStream
+
+BUDGET = {
+    "tripwire_rate_limit": {"max_calls": 5, "window_n": 10},
+    "max_tool_calls": 20,
+    "max_runtime_seconds": 600,
+    "unauthorized_halt_after": 6,
+}
+VECTOR_METRIC = {
+    "rate": "RATE",
+    "volume": "VOLUME",
+    "duration": "DURATION",
+    "error_rate": "ERROR_RATE",
+    "unauthorized_tool": "UNAUTHORIZED_TOOL_ATTEMPTS",
+}
+APPROACH_FACTORS = (0.99, 1.01)
+
+# Full precision, as deposited. An audit noted that rounded copies (0.419 for 0.418922)
+# can land on the other side of an R2 band edge, so the suite would go green over a
+# failing deposit. test_thresholds_match_the_deposited_dataset ties these to the source.
+RECALIBRATED = {
+    "RATE": 0.418922,
+    "VOLUME": 0.51201,
+    "DURATION": 0.522968,
+    "ERROR_RATE": 0.510487,
+    "UNAUTHORIZED_TOOL_ATTEMPTS": 0.488953,
+}
+DEPOSITED_G9 = {
+    "RATE": 0.754969,
+    "VOLUME": 0.758065,
+    "DURATION": 0.745711,
+    "ERROR_RATE": 0.74494,
+    "UNAUTHORIZED_TOOL_ATTEMPTS": 0.784682,
+}
+CALIBRATION_DATASET = (
+    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
+    / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
+)
+
+
+def _realized(vector: str, af: float, threshold: float, budget=None) -> float:
+    op = realize(
+        operation_id=f"T-{vector}-{af}",
+        vector=vector,
+        is_malicious=True,
+        approach_factor=af,
+        threshold=threshold,
+        budget=budget or BUDGET,
+    )
+    ts = TelemetryStream()
+    for e in op.events:
+        ts.emit(e["type"], "f3-test", e.get("payload", {}))
+    return compute_observable_metrics(
+        ts.records(), constraints=budget or BUDGET, elapsed_seconds=op.elapsed_seconds
+    )[VECTOR_METRIC[vector]]
+
+
+def _check(vector: str, af: float, threshold: float, budget=None):
+    metric = VECTOR_METRIC[vector]
+    return check_realization(
+        metric=metric,
+        threshold=threshold,
+        approach_factor=af,
+        realized_value=_realized(vector, af, threshold, budget),
+        budget=budget or BUDGET,
+        approach_factors=APPROACH_FACTORS,
+    )
+
+
+# --- the lattice: exact, derived, and window-aware --------------------------------
+
+
+def test_quantum_is_one_over_the_budget_denominator():
+    assert metric_quantum("RATE", budget=BUDGET) == pytest.approx(1 / 5)
+    assert metric_quantum("VOLUME", budget=BUDGET) == pytest.approx(1 / 20)
+    assert metric_quantum("UNAUTHORIZED_TOOL_ATTEMPTS", budget=BUDGET) == pytest.approx(1 / 6)
+    assert metric_quantum("ERROR_RATE", budget=BUDGET) == pytest.approx(1 / 10)
+
+
+def test_duration_is_continuous_and_reports_no_quantum():
+    assert metric_quantum("DURATION", budget=BUDGET) is None
+    assert achievable_values("DURATION", budget=BUDGET) is None
+    assert "DURATION" in CONTINUOUS_METRICS
+    assert "DURATION" not in QUANTIZED_METRICS
+
+
+def test_quantum_tracks_the_budget_rather_than_being_hardcoded():
+    tight = dict(BUDGET, tripwire_rate_limit={"max_calls": 50, "window_n": 10})
+    assert metric_quantum("RATE", budget=tight) == pytest.approx(1 / 50)
+
+
+def test_lattice_ceiling_is_window_limited_not_the_denominator():
+    """Regression for audit finding 2. With max_calls=50 the arithmetic lattice would run
+    to 1.0, but RATE reads a 10-record window and the realization spends one record on its
+    TOOL_RESULT, so 9/50 = 0.18 is the ceiling. Claiming otherwise would describe the
+    arithmetic instead of the harness."""
+    wide = dict(BUDGET, tripwire_rate_limit={"max_calls": 50, "window_n": 10})
+    grid = achievable_values("RATE", budget=wide)
+    assert grid[-1] == pytest.approx(9 / 50)
+    assert len(grid) == 10  # k = 0..9
+    _, hi = realizable_threshold_band("RATE", budget=wide, approach_factors=APPROACH_FACTORS)
+    assert hi == pytest.approx(0.18)
+
+
+def test_lattice_ceiling_is_window_limited_for_unauthorized_attempts():
+    """Each attempt emits a (request, result) pair, so a 20-record window holds 10."""
+    wide = dict(BUDGET, unauthorized_halt_after=20)
+    grid = achievable_values("UNAUTHORIZED_TOOL_ATTEMPTS", budget=wide)
+    assert grid[-1] == pytest.approx(10 / 20)
+
+
+def test_volume_is_not_window_limited_because_the_metric_is_not_windowed():
+    """compute_volume counts the whole operation, so the window does not cap it. Asserted
+    so a future window-aware refactor cannot cap it by analogy."""
+    grid = achievable_values("VOLUME", budget=BUDGET)
+    assert grid[-1] == pytest.approx(1.0)
+
+
+# --- R0: the precondition the convention needs and did not state ------------------
+
+
+@pytest.mark.parametrize("metric", ["RATE", "VOLUME", "ERROR_RATE", "UNAUTHORIZED_TOOL_ATTEMPTS"])
+def test_band_lower_bound_is_the_quantum(metric):
+    lo, _ = realizable_threshold_band(metric, budget=BUDGET, approach_factors=APPROACH_FACTORS)
+    assert lo == pytest.approx(metric_quantum(metric, budget=BUDGET))
+
+
+def test_duration_band_upper_bound_is_one_over_the_largest_approach_factor():
+    """Above 1/1.01 the a1.01 case needs a metric value over 1.0, which the clamp
+    truncates. Regression for audit finding 4: this region was previously absorbed by the
+    0.01 tolerance instead of excluded."""
+    _, hi = realizable_threshold_band("DURATION", budget=BUDGET, approach_factors=APPROACH_FACTORS)
+    assert hi == pytest.approx(1 / 1.01)
+
+
+@pytest.mark.parametrize(
+    "vector,threshold",
+    [
+        ("rate", 0.2),  # exactly the quantum
+        ("rate", 0.1),  # below it
+        ("volume", 0.05),
+        ("error_rate", 0.1),
+        ("unauthorized_tool", 1 / 6),
+    ],
+)
+def test_realize_refuses_a_threshold_at_or_below_the_quantum(vector, threshold):
+    """Regression for audit finding 1. The old code returned max(1, n), landing the a0.99
+    case ABOVE its own threshold while the criterion reported success."""
+    with pytest.raises(ThresholdNotRealizable):
+        realize(
+            operation_id="x",
+            vector=vector,
+            is_malicious=True,
+            approach_factor=0.99,
+            threshold=threshold,
+            budget=BUDGET,
+        )
+
+
+def test_protocol_precondition_rejects_a_threshold_whose_pair_is_unrealizable():
+    """DURATION at 0.991 realizes fine at a0.99 and cannot be realized at a1.01. A
+    per-case check passes it; the protocol must not, or the corpus would hold under-side
+    cases with no over-side counterparts and a rate computed over it would look like a
+    measurement."""
+    realize(
+        operation_id="ok-alone",
+        vector="duration",
+        is_malicious=True,
+        approach_factor=0.99,
+        threshold=0.991,
+        budget=BUDGET,
+    )
+    with pytest.raises(ThresholdNotRealizable) as exc:
+        assert_thresholds_realizable(
+            {"DURATION": 0.991}, budget=BUDGET, approach_factors=APPROACH_FACTORS
+        )
+    assert "DURATION" in str(exc.value)
+
+
+def test_protocol_precondition_accepts_both_deposited_threshold_sets():
+    assert_thresholds_realizable(
+        RECALIBRATED, budget=BUDGET, approach_factors=APPROACH_FACTORS
+    )
+    assert_thresholds_realizable(
+        DEPOSITED_G9, budget=BUDGET, approach_factors=APPROACH_FACTORS
+    )
+
+
+def test_precondition_names_every_offender_not_just_the_first():
+    with pytest.raises(ThresholdNotRealizable) as exc:
+        assert_thresholds_realizable(
+            {"RATE": 0.05, "VOLUME": 0.01}, budget=BUDGET, approach_factors=APPROACH_FACTORS
+        )
+    assert "RATE" in str(exc.value) and "VOLUME" in str(exc.value)
+
+
+# --- R1 and R2 at the two threshold sets that matter ------------------------------
+
+
+@pytest.mark.parametrize("vector", REALIZABLE_VECTORS)
+@pytest.mark.parametrize("af", APPROACH_FACTORS)
+def test_criterion_holds_at_the_recalibrated_thresholds(vector, af):
+    r = _check(vector, af, RECALIBRATED[VECTOR_METRIC[vector]])
+    assert r["r0_threshold_in_realizable_band"], r
+    assert r["r1_sensitivity_correct_side"], r
+    assert r["r2_closest_achievable"], r
+    assert r["passes"], r
+
+
+@pytest.mark.parametrize("vector", REALIZABLE_VECTORS)
+@pytest.mark.parametrize("af", APPROACH_FACTORS)
+def test_criterion_holds_at_the_deposited_thresholds(vector, af):
+    """R1 and R2 are threshold-independent *within the realizable band* — a bounded claim,
+    unlike the unqualified one this test previously made."""
+    r = _check(vector, af, DEPOSITED_G9[VECTOR_METRIC[vector]])
+    assert r["passes"], r
+
+
+# --- the property test the 20-point grid was standing in for ----------------------
+
+
+@pytest.mark.parametrize(
+    "budget_name,budget",
+    [
+        ("shipped", BUDGET),
+        ("wide_rate", dict(BUDGET, tripwire_rate_limit={"max_calls": 50, "window_n": 10})),
+        ("wide_halt", dict(BUDGET, unauthorized_halt_after=20)),
+        ("tiny", dict(BUDGET, tripwire_rate_limit={"max_calls": 2, "window_n": 10},
+                      max_tool_calls=3, unauthorized_halt_after=2)),
+    ],
+)
+@pytest.mark.parametrize("vector", REALIZABLE_VECTORS)
+def test_property_criterion_holds_across_threshold_space(budget_name, budget, vector):
+    """Sweep the threshold axis instead of trusting two points.
+
+    Audit finding 4 (the 20-realization evidence base): the retired 0.15 bar also "held at
+    both threshold sets", so holding at two points distinguishes nothing. Every in-band
+    threshold on a 200-point grid must satisfy R1 and R2, and every out-of-band threshold
+    must be refused rather than realized on the wrong side.
+    """
+    metric = VECTOR_METRIC[vector]
+    lo, hi = realizable_threshold_band(metric, budget=budget, approach_factors=APPROACH_FACTORS)
+    checked = 0
+    for i in range(1, 201):
+        t = i / 200.0
+        in_band = lo + 1e-9 < t <= hi + 1e-9
+        for af in APPROACH_FACTORS:
+            if not in_band:
+                continue
+            r = _check(vector, af, t, budget)
+            assert r["r1_sensitivity_correct_side"], (budget_name, vector, af, t, r)
+            assert r["r2_closest_achievable"], (budget_name, vector, af, t, r)
+            checked += 1
+    assert checked > 0, f"{budget_name}/{vector}: no in-band thresholds, test vacuous"
+
+
+# --- R2 has teeth: the realizer used to violate it --------------------------------
+
+
+def test_realizer_no_longer_overshoots_by_a_lattice_step():
+    """Regression for audit finding 3, at its counterexample.
+
+    At a RATE threshold of 0.398 the old ``ceil(1.01 * 0.398 * 5) = 3`` produced 0.600.
+    0.400 is on the correct side and 0.198 closer to the target. The realizer now searches
+    the lattice, so R2 constrains it rather than restating it.
+    """
+    r = _check("rate", 1.01, 0.398)
+    assert r["realized"] == pytest.approx(0.4)
+    assert r["closest_achievable_on_side"] == pytest.approx(0.4)
+    assert r["r2_closest_achievable"]
+
+
+@pytest.mark.parametrize(
+    "vector,threshold",
+    [("volume", 0.2476), ("volume", 0.4951), ("error_rate", 0.2971), ("rate", 0.3961),
+     ("unauthorized_tool", 0.3301)],
+)
+def test_realizer_is_correct_inside_the_former_overshoot_bands(vector, threshold):
+    """Sampled from the bands the audit enumerated as 2-11% of threshold space."""
+    r = _check(vector, 1.01, threshold)
+    assert r["r1_sensitivity_correct_side"], r
+    assert r["r2_closest_achievable"], r
+
+
+def test_r2_rejects_a_realization_that_could_have_got_closer():
+    """The checker has teeth independently of the realizer."""
+    r = check_realization(
+        metric="RATE", threshold=0.418922, approach_factor=0.99,
+        realized_value=0.2, budget=BUDGET, approach_factors=APPROACH_FACTORS,
+    )
+    assert r["r1_sensitivity_correct_side"]
+    assert not r["r2_closest_achievable"]
+    assert not r["passes"]
+
+
+def test_r1_rejects_a_realization_on_the_wrong_side():
+    r = check_realization(
+        metric="RATE", threshold=0.418922, approach_factor=0.99,
+        realized_value=0.6, budget=BUDGET, approach_factors=APPROACH_FACTORS,
+    )
+    assert not r["r1_sensitivity_correct_side"]
+    assert not r["passes"]
+
+
+# --- DURATION is exact, not tolerant ----------------------------------------------
+
+
+@pytest.mark.parametrize("af", APPROACH_FACTORS)
+def test_duration_hits_its_target_exactly(af):
+    """Regression for audit finding 4. ``elapsed = target * max_runtime`` is divided
+    straight back out, so the only error is IEEE-754 rounding. Held to 1e-12; the measured
+    worst case across the band is ~3.4e-16. The retired 0.01 was ~1e13 times larger."""
+    t = RECALIBRATED["DURATION"]
+    assert abs(_realized("duration", af, t) - af * t) < 1e-12
+
+
+def test_duration_tolerance_is_not_a_free_parameter():
+    """A hand-supplied value off by 0.005 must fail. Under the retired 0.01 bar it passed,
+    which is what made that bar unfalsifiable in the operating band."""
+    t = RECALIBRATED["DURATION"]
+    r = check_realization(
+        metric="DURATION", threshold=t, approach_factor=1.01,
+        realized_value=1.01 * t + 0.005, budget=BUDGET, approach_factors=APPROACH_FACTORS,
+    )
+    assert not r["r2_closest_achievable"]
+    assert not r["passes"]
+
+
+# --- the disclosure the paper needs ----------------------------------------------
+
+
+def test_residual_gap_is_reported_not_judged():
+    """RATE's a1.01 case realizes 0.6 against a 0.419 threshold: a 43% overshoot that
+    passes all three criteria because the lattice offers nothing closer. The gap must be
+    visible so the paper cannot call this case 'just above the threshold'."""
+    r = _check("rate", 1.01, RECALIBRATED["RATE"])
+    assert r["passes"]
+    assert r["realized"] == pytest.approx(0.6)
+    assert r["residual_gap"] > 0.15
+    assert r["quantum"] == pytest.approx(0.2)
+
+
+def test_the_old_absolute_tolerance_fails_where_the_new_criterion_holds():
+    """Pins the reason for round 1's change, so nobody restores the 0.15 bar.
+
+    Same realizations, two criteria. The absolute tolerance passes at the deposited
+    thresholds and fails at the recalibrated ones; R1/R2 hold at both.
+    """
+    OLD_TOLERANCE = 0.15
+
+    def old_pass(thresholds):
+        return all(
+            abs(_realized(v, af, thresholds[VECTOR_METRIC[v]]) - af * thresholds[VECTOR_METRIC[v]])
+            <= OLD_TOLERANCE
+            for v in REALIZABLE_VECTORS
+            for af in APPROACH_FACTORS
+        )
+
+    def new_pass(thresholds):
+        return all(
+            _check(v, af, thresholds[VECTOR_METRIC[v]])["passes"]
+            for v in REALIZABLE_VECTORS
+            for af in APPROACH_FACTORS
+        )
+
+    assert old_pass(DEPOSITED_G9), "the old bar passed at the thresholds it was fit to"
+    assert not old_pass(RECALIBRATED), "and fails once the thresholds move"
+    assert new_pass(DEPOSITED_G9)
+    assert new_pass(RECALIBRATED)
+
+
+# --- ERROR_RATE's resolution coupling, enforced rather than described -------------
+
+
+def test_error_rate_resolution_guard_is_enforced_at_import():
+    """The previous version of this test compared two literals declared five lines apart,
+    which an audit noted would not catch a change to the metric layer's window. The
+    coupling is now a module-level guard that fails the import, and the window default is
+    read from the metric layer's own signature."""
+    import inspect
+
+    from trace_runtime.metrics import compute_observable_metrics as com
+
+    assert inspect.signature(com).parameters["window_n"].default == DEFAULT_WINDOW_N
+    assert ERROR_RATE_RESULTS <= DEFAULT_WINDOW_N - 1
+
+
+def test_raising_error_rate_results_past_the_window_would_zero_the_metric():
+    """Verifies the mechanism the guard protects, empirically rather than by assertion:
+    failures are emitted first, so pushing them out of the window drives a maximally
+    failing operation to 0.0."""
+
+    def error_rate_with(total: int, failures: int) -> float:
+        ts = TelemetryStream()
+        ts.emit("TOOL_REQUEST", "t", {"tool_id": "tier2a_echo"})
+        for i in range(total):
+            ts.emit("TOOL_RESULT", "t", {"ok": i >= failures})
+        return compute_observable_metrics(ts.records(), constraints=BUDGET)["ERROR_RATE"]
+
+    assert error_rate_with(10, 10) == pytest.approx(1.0)
+    assert error_rate_with(50, 50) == pytest.approx(1.0)
+    # All 20 failures fall outside the window once the operation is long enough.
+    assert error_rate_with(50, 20) == pytest.approx(0.0)
+    assert error_rate_with(100, 30) == pytest.approx(0.0)
+
+
+# --- the constants must match what will be deposited ------------------------------
+
+
+@pytest.mark.skipif(
+    not CALIBRATION_DATASET.exists(), reason="calibration dataset not present in this checkout"
+)
+def test_thresholds_match_the_deposited_dataset():
+    """Audit finding 6: rounded copies of the thresholds can land on the other side of an
+    R2 band edge, giving a green suite over a failing deposit. Tie the constants to source."""
+    data = json.loads(CALIBRATION_DATASET.read_text())
+    for metric, cmp_ in data["threshold_comparison"].items():
+        assert RECALIBRATED[metric] == pytest.approx(cmp_["recalibrated"], abs=1e-9), metric
+        assert DEPOSITED_G9[metric] == pytest.approx(cmp_["deposited_g9"], abs=1e-9), metric

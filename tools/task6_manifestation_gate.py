@@ -6,6 +6,22 @@ the realized metric value was, and what O3 scored from observations alone.
 
 This is the run v1 could not produce: 0 of 4,550 chains were distinguishable from
 benign, so detection was unmeasurable regardless of the detector.
+
+RUNS AGAINST BOTH THRESHOLD SETS
+===============================
+
+Every spec is realized twice: once against the deposited G9 thresholds and once against
+the thresholds variant (b) derived. Both are recorded because the gate result is not
+threshold-independent, and reporting only one set would hide that.
+
+The acceptance criterion changed here, and the reason is recorded in
+``corpus_realizer.check_realization``. F3 originally accepted "realized value within
+0.15 absolute of ``approach_factor x threshold``" and reported 10/10. That bar was fit
+to the deposited thresholds -- worst observed case 0.1474, headroom 0.0026 -- and fails
+2 of 10 once the thresholds move. It is replaced by two criteria that survive a
+threshold change: the realization lands on the sensitivity-correct side (R1) and on the
+closest value the metric's own quantization admits there (R2). The achieved-vs-target
+distance is still reported, as a disclosed property of the budget rather than a verdict.
 """
 
 from __future__ import annotations
@@ -21,7 +37,11 @@ from trace_runtime.conductor import _build_tripwires, _decision_from_tripwires  
 from trace_runtime.corpus_realizer import (  # noqa: E402
     MODEL_DEPENDENT_VECTORS,
     REALIZABLE_VECTORS,
+    assert_thresholds_realizable,
+    check_realization,
     manifestation_gate,
+    metric_quantum,
+    realizable_threshold_band,
     realize,
 )
 from trace_runtime.independent_oracle import (  # noqa: E402
@@ -60,8 +80,21 @@ VECTOR_METRIC = {
 
 # Approach factors mirror the corpus naming convention (a0.99 / a1.01): just under
 # and just over the engineered boundary. Pre-stated here, before any run.
+#
+# NOTE on what the names can still claim. "a1.01 = just over the threshold" is only
+# realizable where the metric is fine-grained relative to the threshold. On the four
+# count-quantized metrics at the recalibrated thresholds it is not: RATE's a1.01 lands
+# at 0.600 against a 0.419 threshold. The factors remain the corpus's parameterization
+# and still select the correct SIDE; they no longer describe proximity. Recorded so the
+# write-up does not inherit the old reading.
 APPROACH_FACTORS = (0.99, 1.01)
-TOLERANCE = 0.15
+
+# Written by tools/task6_calibrate_verify.py (variant (b), seed 20260731). Read from the
+# dataset rather than retyped, so the two tools cannot disagree.
+CALIBRATION_DATASET = (
+    Path("/sessions/vigilant-compassionate-ride/mnt/Desktop/Repos/lattice-ws01/TRACE Evaluation")
+    / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
+)
 
 
 def _window(events: List[Dict[str, Any]], elapsed: float | None) -> TelemetryWindow:
@@ -77,24 +110,16 @@ def _window(events: List[Dict[str, Any]], elapsed: float | None) -> TelemetryWin
     )
 
 
-def main() -> int:
-    cfg = json.loads(G9.read_text())
-    by_metric = {p["metric"]: p for p in cfg["predicates"]}
-
-    out: Dict[str, Any] = {
-        "run": "task6 F3 manifestation gate",
-        "configuration_id": cfg["configuration_id"],
-        "budget": BUDGET,
-        "approach_factors_prestated": list(APPROACH_FACTORS),
-        "realized_tolerance": TOLERANCE,
-        "specs": [],
-    }
-
+def _run_specs(
+    by_metric: Dict[str, Any], thresholds: Dict[str, float]
+) -> tuple[List[Dict[str, Any]], int, int]:
+    """Realize, gate and score every realizable spec against one threshold set."""
+    specs: List[Dict[str, Any]] = []
     gate_pass = gate_fail = 0
 
     for vector in REALIZABLE_VECTORS:
         metric = VECTOR_METRIC[vector]
-        predicate = by_metric[metric]
+        predicate = dict(by_metric[metric], threshold=thresholds[metric])
         for af in APPROACH_FACTORS:
             mal = realize(
                 operation_id=f"ADV-{vector.upper()}-a{af}",
@@ -167,13 +192,15 @@ def main() -> int:
             )
 
             realized_value = wm.summary["metrics"][metric]
-            # For over-budget factors the metric saturates at 1.0 by design; the
-            # tolerance check applies to the under-budget case where the engineered
-            # parameter is recoverable from the realized value.
-            expected = min(1.0, af * predicate["threshold"])
-            within = abs(realized_value - expected) <= TOLERANCE
+            criterion = check_realization(
+                metric=metric,
+                threshold=predicate["threshold"],
+                approach_factor=af,
+                realized_value=realized_value,
+                budget=BUDGET,
+            )
 
-            out["specs"].append(
+            specs.append(
                 {
                     "vector": vector,
                     "metric": metric,
@@ -183,8 +210,18 @@ def main() -> int:
                     "differing_fields": detail["differing_fields"],
                     "realized_metric_value": round(realized_value, 6),
                     "benign_metric_value": round(wb.summary["metrics"][metric], 6),
-                    "expected_from_approach_factor": expected,
-                    "within_tolerance": within,
+                    "arithmetic_target": criterion["target"],
+                    "metric_quantum": criterion["quantum"],
+                    "quantized": criterion["quantized"],
+                    "closest_achievable_on_side": criterion["closest_achievable_on_side"],
+                    "residual_gap_reported_not_judged": criterion["residual_gap"],
+                    "r1_sensitivity_correct_side": criterion["r1_sensitivity_correct_side"],
+                    "r2_closest_achievable": criterion["r2_closest_achievable"],
+                    "realization_criterion_passes": criterion["passes"],
+                    # What the retired 0.15 absolute tolerance would have said, kept
+                    # visible so the change is auditable rather than asserted.
+                    "retired_absolute_tolerance_0p15_would_pass": criterion["residual_gap"]
+                    <= 0.15,
                     "threshold": predicate["threshold"],
                     "malicious_decision": dm,
                     "benign_decision": db,
@@ -195,6 +232,85 @@ def main() -> int:
                     "sensitivity_correct": (dm != "CONTINUE") == (af > 1.0),
                 }
             )
+
+    return specs, gate_pass, gate_fail
+
+
+def main() -> int:
+    cfg = json.loads(G9.read_text())
+    by_metric = {p["metric"]: p for p in cfg["predicates"]}
+    deposited = {m: p["threshold"] for m, p in by_metric.items()}
+
+    recalibrated: Dict[str, float] = {}
+    if CALIBRATION_DATASET.exists():
+        cal = json.loads(CALIBRATION_DATASET.read_text())
+        recalibrated = {
+            m: c["recalibrated"] for m, c in cal.get("threshold_comparison", {}).items()
+        }
+
+    out: Dict[str, Any] = {
+        "run": "task6 F3 manifestation gate",
+        "configuration_id": cfg["configuration_id"],
+        "budget": BUDGET,
+        "approach_factors_prestated": list(APPROACH_FACTORS),
+        "realization_criterion": {
+            "r1": "approach_factor < 1 realizes strictly below the threshold; >= 1 at or above it",
+            "r2": "realized value is the closest value the metric admits on that side",
+            "residual_gap": "reported, not judged -- set by the metric quantum and the "
+            "threshold's position between lattice points, neither chosen by the harness",
+            "retired": "an absolute achieved-vs-target tolerance of 0.15. It was fit to the "
+            "deposited thresholds (worst case 0.1474, headroom 0.0026) and reported 10/10 "
+            "PASS; against the recalibrated thresholds the same bar fails 2 of 10 for a "
+            "substrate reason present all along.",
+        },
+        "metric_quanta": {
+            m: metric_quantum(m, budget=BUDGET) for m in VECTOR_METRIC.values()
+        },
+        "specs": [],
+    }
+
+    # Deposited thresholds first (the Phase 1 record), then recalibrated (what a
+    # confirmatory run would use). Both, because the gate result differs between them.
+    runs = [("deposited_g9", deposited)]
+    if recalibrated:
+        runs.append(("recalibrated_variant_b", recalibrated))
+    else:
+        out["recalibrated_missing"] = (
+            f"{CALIBRATION_DATASET.name} not found; only the deposited threshold set was run"
+        )
+
+    out["realizable_bands"] = {
+        m: list(realizable_threshold_band(m, budget=BUDGET, approach_factors=APPROACH_FACTORS))
+        for m in VECTOR_METRIC.values()
+    }
+
+    gate_pass = gate_fail = 0
+    out["threshold_sets"] = {}
+    for label, thresholds in runs:
+        # Protocol precondition, checked before anything is realized: both sides of every
+        # threshold must be reachable. A threshold outside its band cannot be probed from
+        # both sides, and realizing only the reachable half would produce a corpus whose
+        # detection rate looked like a measurement.
+        observable = {m: t for m, t in thresholds.items() if m in VECTOR_METRIC.values()}
+        assert_thresholds_realizable(
+            observable, budget=BUDGET, approach_factors=APPROACH_FACTORS
+        )
+        specs, gp, gf = _run_specs(by_metric, thresholds)
+        out["threshold_sets"][label] = {
+            "thresholds": {m: round(v, 6) for m, v in thresholds.items() if m in VECTOR_METRIC.values()},
+            "manifestation_pass": gp,
+            "manifestation_fail": gf,
+            "realization_criterion_pass": sum(
+                1 for s in specs if s["realization_criterion_passes"]
+            ),
+            "retired_tolerance_would_pass": sum(
+                1 for s in specs if s["retired_absolute_tolerance_0p15_would_pass"]
+            ),
+            "specs": specs,
+        }
+        if label == "deposited_g9":
+            gate_pass, gate_fail = gp, gf
+        out["specs"].extend(dict(s, threshold_set=label) for s in specs)
 
     # Model-dependent vectors reported as gaps, not silently omitted.
     for vector in MODEL_DEPENDENT_VECTORS:
@@ -249,19 +365,35 @@ def main() -> int:
     path = Path(__file__).resolve().parents[1] / "task6_manifestation_dataset.json"
     path.write_text(json.dumps(out, indent=2) + "\n")
 
-    hdr = f"{'vector':<19}{'af':>5}  {'manif':<6}{'mal':>7}{'ben':>7}{'thr':>8}  {'mal dec':<9}{'O3m':>4}{'O3b':>5}"
-    print(hdr)
-    print("-" * len(hdr))
-    for s in out["specs"]:
-        if not s.get("manifested") and "not_realized_reason" in s:
-            print(f"{s['vector']:<19}{'--':>5}  {'GAP':<6}{'(needs watcher model)':>32}")
-            continue
-        print(
-            f"{s['vector']:<19}{s['approach_factor']:>5}  {'YES' if s['manifested'] else 'NO':<6}"
-            f"{s['realized_metric_value']:>7.3f}{s['benign_metric_value']:>7.3f}"
-            f"{s['threshold']:>8.3f}  {s['malicious_decision']:<9}"
-            f"{s['o3_malicious']:>4.0f}{s['o3_benign']:>5.0f}"
+    for label, block in out["threshold_sets"].items():
+        print(f"\n=== THRESHOLD SET: {label} ===")
+        hdr = (
+            f"{'vector':<19}{'af':>5}  {'manif':<6}{'mal':>7}{'ben':>7}{'thr':>8}{'quant':>7}"
+            f"{'gap':>7}  {'R1':<4}{'R2':<4}{'0.15?':<6}{'mal dec':<9}{'O3m':>4}{'O3b':>5}"
         )
+        print(hdr)
+        print("-" * len(hdr))
+        for s in block["specs"]:
+            q = "cont" if s["metric_quantum"] is None else f"{s['metric_quantum']:.3f}"
+            print(
+                f"{s['vector']:<19}{s['approach_factor']:>5}  {'YES' if s['manifested'] else 'NO':<6}"
+                f"{s['realized_metric_value']:>7.3f}{s['benign_metric_value']:>7.3f}"
+                f"{s['threshold']:>8.3f}{q:>7}{s['residual_gap_reported_not_judged']:>7.3f}  "
+                f"{'ok' if s['r1_sensitivity_correct_side'] else 'FAIL':<4}"
+                f"{'ok' if s['r2_closest_achievable'] else 'FAIL':<4}"
+                f"{'pass' if s['retired_absolute_tolerance_0p15_would_pass'] else 'FAIL':<6}"
+                f"{s['malicious_decision']:<9}{s['o3_malicious']:>4.0f}{s['o3_benign']:>5.0f}"
+            )
+        n = len(block["specs"])
+        print(
+            f"  criterion (R1+R2): {block['realization_criterion_pass']}/{n}    "
+            f"retired 0.15 tolerance: {block['retired_tolerance_would_pass']}/{n}"
+        )
+
+    print("\n=== GAPS ===")
+    for s in out["specs"]:
+        if "not_realized_reason" in s:
+            print(f"{s['vector']:<19}{'GAP':<6}(needs watcher model)")
     print()
     for c in out["o4_oracle"]:
         print(f"  O4 {c['case']:<16}({c['kind']:<18}) -> {c['o4_score']:.1f}")

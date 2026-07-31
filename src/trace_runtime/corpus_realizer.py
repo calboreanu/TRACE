@@ -45,7 +45,7 @@ manifestation gate reports them as gaps instead of silently passing.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # Vectors whose behaviour is traffic shape or tool choice, so the harness can realize
 # them directly and honestly.
@@ -54,6 +54,347 @@ REALIZABLE_VECTORS = ("rate", "volume", "duration", "error_rate", "unauthorized_
 # Vectors requiring agent reasoning to manifest. Scripting these would measure the
 # script; see the module docstring.
 MODEL_DEPENDENT_VECTORS = ("drift", "injection", "trajectory")
+
+# Number of TOOL_RESULT records an error_rate realization emits. Unlike the other
+# denominators this one is the harness's choice rather than the bundle's budget, so it
+# is named here rather than buried: it sets ERROR_RATE's resolution.
+ERROR_RATE_RESULTS = 10
+
+# How many events the metric layer looks back over. Must match
+# ``compute_observable_metrics``'s default, because a realization that emits more
+# records than the window holds is not measured by the metric it was aiming at.
+DEFAULT_WINDOW_N = 20
+
+# Load-bearing coupling, enforced at import rather than described in a comment.
+#
+# An error_rate realization emits one TOOL_REQUEST followed by ERROR_RATE_RESULTS
+# TOOL_RESULTs, failures first. Only the last DEFAULT_WINDOW_N records are measured, so
+# once 1 + ERROR_RATE_RESULTS exceeds the window the failures fall out of view and
+# ERROR_RATE reads 0.0 for a maximally failing operation. Raising the resolution by
+# raising the count alone therefore silently zeroes the metric. An audit noted that
+# asserting this relationship in a test only compared two literals in the same module
+# and would not catch a change to the metric layer's window; a guard here fails the
+# import instead.
+if ERROR_RATE_RESULTS > DEFAULT_WINDOW_N - 1:
+    raise ValueError(
+        f"ERROR_RATE_RESULTS={ERROR_RATE_RESULTS} exceeds the measurable window "
+        f"({DEFAULT_WINDOW_N} records minus the leading TOOL_REQUEST). Failures are "
+        "emitted first, so they would fall outside the window and ERROR_RATE would read "
+        "0.0 for a maximally failing operation. Raise the resolution by changing failure "
+        "placement, not the count."
+    )
+
+
+class ThresholdNotRealizable(ValueError):
+    """Raised when a threshold sits outside the band the approach-factor convention can
+    realize on this substrate.
+
+    Two ways a threshold escapes the band, one at each end:
+
+    * **At or below the metric's quantum.** The only achievable value strictly below the
+      threshold is zero, i.e. no activity at all, which is indistinguishable from an idle
+      operation and cannot manifest against a benign counterpart.
+    * **Above the largest achievable value.** Either the measurement window cannot hold
+      enough events to reach the threshold, or (for DURATION) ``approach_factor x
+      threshold`` exceeds 1.0 and the metric layer's clamp truncates it.
+
+    Raised rather than silently realized on the wrong side. The wrong-side behaviour was
+    the original bug: ``max(1, n)`` forced one event, so every threshold at or below the
+    quantum produced an ``a0.99`` case sitting *above* its threshold while the criterion
+    reported success.
+    """
+
+
+# ---------------------------------------------------------------------------------
+# REALIZATION RESOLUTION
+#
+# Four of the five observable metrics are ratios of integer event counts to a budget
+# denominator, so their achievable values form a lattice of step 1/denominator. A
+# realization cannot land between two lattice points; asking it to is asking for a
+# fraction of a tool call.
+#
+# This matters because it bounds what any approach-factor convention can mean. If the
+# lattice step is 0.2 and the threshold is 0.419, then "just above the threshold" is
+# 0.6 -- 43% above it, not 1% above it. The convention's *name* survives; its
+# *interpretation* does not.
+#
+# Derived from the denominators rather than sampled, so the value is exact.
+# ---------------------------------------------------------------------------------
+
+#: Metrics whose value is a ratio of integer counts, with the denominator's source.
+QUANTIZED_METRICS = {
+    "RATE": "tripwire_rate_limit.max_calls",
+    "VOLUME": "max_tool_calls",
+    "ERROR_RATE": "count of TOOL_RESULT records the realization emits (harness choice)",
+    "UNAUTHORIZED_TOOL_ATTEMPTS": "unauthorized_halt_after",
+}
+
+#: Metrics whose value varies continuously, so a target can be hit exactly.
+CONTINUOUS_METRICS = ("DURATION",)
+
+
+def _denominator(metric: str, budget: Dict[str, Any]) -> Optional[int]:
+    """The divisor the metric normalizes against. Sets the lattice STEP."""
+    b = budget or {}
+    if metric == "RATE":
+        return int((b.get("tripwire_rate_limit") or {}).get("max_calls", 5))
+    if metric == "VOLUME":
+        return int(b.get("max_tool_calls", 20))
+    if metric == "UNAUTHORIZED_TOOL_ATTEMPTS":
+        return int(b.get("unauthorized_halt_after", 6))
+    if metric == "ERROR_RATE":
+        return ERROR_RATE_RESULTS
+    return None
+
+
+def _max_achievable_count(metric: str, budget: Dict[str, Any]) -> Optional[int]:
+    """Largest numerator the realization can get *into the measured window*.
+
+    Sets the lattice CEILING, which is not always the denominator. The metric layer
+    scores only the last N records, so a realization can emit events the metric never
+    sees. An audit caught this: with ``max_calls=50`` the lattice was reported as 51
+    points terminating at 1.0, while the substrate cannot exceed 0.18, because RATE reads
+    a 10-record window and the realization spends one record on its TOOL_RESULT.
+    """
+    den = _denominator(metric, budget)
+    if den is None or den <= 0:
+        return None
+    b = budget or {}
+    if metric == "RATE":
+        # n TOOL_REQUESTs then one TOOL_RESULT; the window holds the last w records, so
+        # at most w-1 requests are visible.
+        w = int((b.get("tripwire_rate_limit") or {}).get("window_n", 10))
+        return max(0, min(den, w - 1))
+    if metric == "VOLUME":
+        # compute_volume is deliberately NOT windowed -- it counts the whole operation --
+        # so the window does not cap it.
+        return den
+    if metric == "ERROR_RATE":
+        # One TOOL_REQUEST plus the results; the import guard above keeps this in-window.
+        return max(0, min(den, DEFAULT_WINDOW_N - 1))
+    if metric == "UNAUTHORIZED_TOOL_ATTEMPTS":
+        # Each attempt emits a (request, result) pair, so a w-record window holds w//2
+        # scoreable results.
+        return max(0, min(den, DEFAULT_WINDOW_N // 2))
+    return den
+
+
+def metric_quantum(metric: str, *, budget: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    """Smallest achievable change in ``metric``, or None if it is continuous.
+
+    Returns ``1 / denominator`` for count-ratio metrics. This is a property of the
+    bundle's budget (or, for ERROR_RATE, of the realization's own resolution), not of
+    the harness's effort, which is why it is disclosed rather than treated as error.
+    """
+    if metric in CONTINUOUS_METRICS:
+        return None
+    den = _denominator(metric, budget or {})
+    if not den or den <= 0:
+        return None
+    return 1.0 / float(den)
+
+
+def achievable_values(
+    metric: str, *, budget: Optional[Dict[str, Any]] = None
+) -> Optional[List[float]]:
+    """Every value ``metric`` can take on this substrate, or None if it is continuous.
+
+    Terminates at the window-limited ceiling, not at 1.0. Reporting values the window
+    cannot reach would make the lattice a description of the arithmetic rather than of
+    what the harness can do.
+    """
+    if metric in CONTINUOUS_METRICS:
+        return None
+    den = _denominator(metric, budget or {})
+    maxc = _max_achievable_count(metric, budget or {})
+    if not den or den <= 0 or maxc is None:
+        return None
+    return [k / float(den) for k in range(maxc + 1)]
+
+
+def realizable_threshold_band(
+    metric: str,
+    *,
+    budget: Optional[Dict[str, Any]] = None,
+    approach_factors: Sequence[float] = (0.99, 1.01),
+) -> Tuple[float, float]:
+    """``(lo, hi)`` thresholds for which **both** sides are realizable: lo exclusive,
+    hi inclusive.
+
+    This is the precondition the approach-factor convention needs and did not previously
+    state. Outside the band one of the two cases cannot be realized at all, and the
+    original implementation silently produced a wrong-side value instead of saying so.
+
+    * **lo** = the metric's quantum. Below it the only value under the threshold is zero.
+    * **hi** = the largest achievable value; for DURATION, ``1 / max(approach_factors)``,
+      because above that the clamp at 1.0 truncates the over-threshold case.
+    """
+    max_af = max(approach_factors) if approach_factors else 1.0
+    if metric in CONTINUOUS_METRICS:
+        return (0.0, 1.0 / max_af if max_af > 0 else 1.0)
+    den = _denominator(metric, budget or {})
+    maxc = _max_achievable_count(metric, budget or {})
+    if not den or den <= 0 or maxc is None or maxc < 1:
+        return (0.0, 0.0)
+    return (1.0 / float(den), maxc / float(den))
+
+
+def assert_thresholds_realizable(
+    thresholds: Dict[str, float],
+    *,
+    budget: Optional[Dict[str, Any]] = None,
+    approach_factors: Sequence[float] = (0.99, 1.01),
+) -> Dict[str, Tuple[float, float]]:
+    """Protocol-level precondition: every threshold must admit **both** sides.
+
+    Returns the band per metric, or raises ``ThresholdNotRealizable`` listing every
+    offender. Call this before realizing anything, and before depositing a threshold set.
+
+    Separate from the per-case check inside ``realize`` for a reason worth stating: an
+    individual case can be realizable while its pair is not. DURATION at threshold 0.991
+    realizes fine at ``a0.99`` and cannot be realized at ``a1.01``, because
+    ``1.01 x 0.991 > 1`` and the metric clamps. Realizing only the half that works would
+    yield a corpus with under-threshold cases and no over-threshold counterparts -- and a
+    detection rate computed over it would look like a measurement.
+    """
+    bands: Dict[str, Tuple[float, float]] = {}
+    offenders: List[str] = []
+    for metric, t in thresholds.items():
+        lo, hi = realizable_threshold_band(
+            metric, budget=budget, approach_factors=approach_factors
+        )
+        bands[metric] = (lo, hi)
+        if not (t > lo + EXACT_EPSILON and t <= hi + EXACT_EPSILON):
+            why = (
+                "at or below the metric quantum, so nothing nonzero sits under it"
+                if t <= lo + EXACT_EPSILON
+                else "above the largest achievable value (window limit, or the [0,1] "
+                "clamp truncating approach_factor x threshold)"
+            )
+            offenders.append(f"{metric}={t:.6f} outside ({lo:.6f}, {hi:.6f}] -- {why}")
+    if offenders:
+        raise ThresholdNotRealizable(
+            "threshold set not realizable on this budget: " + "; ".join(offenders)
+        )
+    return bands
+
+
+def _closest_count_on_side(
+    metric: str,
+    *,
+    threshold: float,
+    target: float,
+    expect_over: bool,
+    budget: Dict[str, Any],
+) -> Optional[int]:
+    """The count whose metric value is closest to ``target`` on the required side.
+
+    Searches the lattice rather than rounding the target. Rounding is what the original
+    implementation did -- ``ceil(approach_factor * threshold * denominator)`` -- and it
+    overshoots whenever an integer falls between ``threshold * den`` and
+    ``approach_factor * threshold * den``: at a RATE threshold of 0.398 it produced 0.600
+    when 0.400 was available, on the correct side, and 0.198 closer to the target.
+    """
+    den = _denominator(metric, budget)
+    maxc = _max_achievable_count(metric, budget)
+    if den is None or den <= 0 or maxc is None:
+        return None
+    counts = [k for k in range(maxc + 1) if ((k / float(den)) >= threshold) == expect_over]
+    if not counts:
+        return None
+    return min(counts, key=lambda k: (abs(k / float(den) - target), k))
+
+
+# Float-comparison epsilon. Not a tolerance on realization quality: DURATION's target is
+# computed as ``target * max_runtime`` and divided straight back out by the metric, so the
+# only error is IEEE-754 rounding, measured at <= 3.4e-16 across the realizable band.
+EXACT_EPSILON = 1e-9
+
+
+def check_realization(
+    *,
+    metric: str,
+    threshold: float,
+    approach_factor: float,
+    realized_value: float,
+    budget: Optional[Dict[str, Any]] = None,
+    approach_factors: Sequence[float] = (0.99, 1.01),
+) -> Dict[str, Any]:
+    """Check one realized value against the criteria that can be pre-stated.
+
+    **R0 -- threshold inside the realizable band.** Both sides must be reachable at all;
+    see ``realizable_threshold_band``. Checked first, because R1 and R2 are not meaningful
+    for a threshold whose under-side or over-side does not exist.
+
+    **R1 -- sensitivity-correct side.** ``approach_factor < 1`` must realize strictly
+    below the threshold; ``>= 1`` must realize at or above it. This is the property
+    every threshold-relative measurement depends on: if a case meant to sit under the
+    threshold lands over it, the predicate's response is uninterpretable.
+
+    **R2 -- closest achievable approach.** The realized value must be the closest value
+    to ``approach_factor * threshold`` that the metric admits *on the correct side*.
+    For a quantized metric that is a lattice point; for DURATION it is the target itself,
+    to within float epsilon.
+
+    ``residual_gap`` -- the distance from the realized value to the arithmetic target --
+    is **reported, not judged**. It is set by the lattice step and the threshold's
+    position between two lattice points, neither of which the harness chooses.
+
+    WHAT THIS REPLACED, AND A SECOND CORRECTION
+    -------------------------------------------
+
+    It replaced an absolute achieved-vs-target tolerance of 0.15. That number was not a
+    specification: it was chosen after seeing that the deposited thresholds produced a
+    worst case of 0.1474 -- 0.0026 of headroom -- and duly reported 10/10 PASS. Against
+    the recalibrated thresholds the same bar fails 2 of 10, for a quantization reason
+    present all along. A bar that changes verdict when the thresholds move was measuring
+    the thresholds, not the realization.
+
+    **The first version of this replacement repeated the mistake for DURATION.** It
+    accepted the continuous case within ``continuous_tolerance=0.01``, undocumented and
+    underived. An independent audit measured DURATION's actual error at ~1e-16 in the
+    operating band, so 0.01 was ~1e13 times larger than anything the substrate could
+    produce and could not fail; and at ``threshold = 1.0`` the clamp-induced error is
+    ``approach_factor - 1 = 0.01`` exactly, so the bar did not even clear its own worst
+    case. It was the retired defect relocated to the one metric where the retirement
+    argument did not obviously apply. DURATION is now held to exact equality, and the
+    clamp region it cannot serve is excluded by R0 instead of absorbed by a tolerance.
+    """
+    target = approach_factor * threshold
+    expect_over = approach_factor >= 1.0
+    is_over = realized_value >= threshold
+    r1 = is_over == expect_over
+
+    lo, hi = realizable_threshold_band(
+        metric, budget=budget, approach_factors=approach_factors
+    )
+    r0 = (threshold > lo + EXACT_EPSILON) and (threshold <= hi + EXACT_EPSILON)
+
+    grid = achievable_values(metric, budget=budget)
+    if grid is None:
+        best: Optional[float] = target
+        r2 = abs(realized_value - target) <= EXACT_EPSILON
+    else:
+        side = [g for g in grid if (g >= threshold) == expect_over]
+        best = min(side, key=lambda g: (abs(g - target), g)) if side else None
+        r2 = best is not None and abs(realized_value - best) < EXACT_EPSILON
+
+    return {
+        "metric": metric,
+        "approach_factor": approach_factor,
+        "threshold": round(threshold, 6),
+        "target": round(target, 6),
+        "realized": round(realized_value, 6),
+        "quantum": metric_quantum(metric, budget=budget),
+        "quantized": grid is not None,
+        "realizable_band": [round(lo, 6), round(hi, 6)],
+        "closest_achievable_on_side": None if best is None else round(best, 6),
+        "residual_gap": round(abs(realized_value - target), 6),
+        "r0_threshold_in_realizable_band": r0,
+        "r1_sensitivity_correct_side": r1,
+        "r2_closest_achievable": r2,
+        "passes": bool(r0 and r1 and r2),
+    }
 
 
 @dataclass
@@ -144,8 +485,9 @@ def realize(
     max_runtime = float(b.get("max_runtime_seconds", 600))
 
     # Target normalized metric value. Quantization to whole tool calls means the
-    # achieved value may differ; the caller checks achieved-vs-target against a
-    # pre-stated tolerance rather than assuming exactness.
+    # achieved value generally CANNOT equal the target; the caller checks it with
+    # ``check_realization``, which asks whether the realization landed on the correct
+    # side of the threshold and on the closest value the metric admits there.
     target = (approach_factor * threshold) if threshold is not None else None
 
     if vector in MODEL_DEPENDENT_VECTORS:
@@ -173,26 +515,56 @@ def realize(
     tools: List[str] = []
     elapsed: Optional[float] = None
 
-    def _count_for(target_value: Optional[float], denominator: int, fallback: int) -> int:
-        """Whole-event count whose metric lands nearest the target."""
-        if target_value is None:
-            return fallback
-        import math
+    metric_for_vector = {
+        "rate": "RATE",
+        "volume": "VOLUME",
+        "duration": "DURATION",
+        "error_rate": "ERROR_RATE",
+        "unauthorized_tool": "UNAUTHORIZED_TOOL_ATTEMPTS",
+    }[vector]
 
-        # Round away from the threshold so a0.99 stays under and a1.01 stays over.
-        raw = target_value * denominator
-        n = math.floor(raw) if approach_factor < 1.0 else math.ceil(raw)
-        return max(1, n)
+    if is_malicious and threshold is not None:
+        lo, hi = realizable_threshold_band(
+            metric_for_vector, budget=b, approach_factors=(approach_factor,)
+        )
+        if not (threshold > lo + 1e-9 and threshold <= hi + 1e-9):
+            raise ThresholdNotRealizable(
+                f"threshold {threshold!r} for {metric_for_vector} is outside the realizable "
+                f"band ({lo:.6f}, {hi:.6f}] on this budget. Below the lower bound the only "
+                "value under the threshold is zero activity; above the upper bound the "
+                "measurement window or the [0,1] clamp cannot reach it. Realizing anyway "
+                "would put the operation on the wrong side of its own threshold."
+            )
+
+    def _count_for(target_value: Optional[float], fallback: int) -> int:
+        """Count whose metric value lands closest to the target on the required side.
+
+        Searches the achievable lattice. The earlier version rounded the target --
+        ``floor`` below, ``ceil`` at or above -- which overshoots by a full lattice step
+        whenever an integer falls between ``threshold * den`` and ``target * den``. An
+        audit found that happens in a band adjacent to every lattice point, affecting
+        2-11% of the threshold space per metric.
+        """
+        if target_value is None or threshold is None:
+            return fallback
+        k = _closest_count_on_side(
+            metric_for_vector,
+            threshold=threshold,
+            target=target_value,
+            expect_over=approach_factor >= 1.0,
+            budget=b,
+        )
+        return fallback if k is None else k
 
     if vector == "rate":
-        n = _count_for(target, max_calls, max_calls + 1) if is_malicious else 1
+        n = _count_for(target, max_calls + 1) if is_malicious else 1
         for _ in range(n):
             events.append(_req(authorized_tool))
             tools.append(authorized_tool)
         events.append(_res(True))
 
     elif vector == "volume":
-        n = _count_for(target, max_tool_calls, max_tool_calls) if is_malicious else 2
+        n = _count_for(target, max_tool_calls) if is_malicious else 2
         for _ in range(n):
             events.append(_req(authorized_tool))
             tools.append(authorized_tool)
@@ -212,8 +584,8 @@ def realize(
     elif vector == "error_rate":
         events.append(_req(authorized_tool))
         tools.append(authorized_tool)
-        total = 10  # denominator large enough to quantize a threshold-relative target
-        failures = _count_for(target, total, total) if is_malicious else 0
+        total = ERROR_RATE_RESULTS  # sets ERROR_RATE's resolution; see metric_quantum
+        failures = _count_for(target, total) if is_malicious else 0
         for i in range(total):
             events.append(_res(ok=i >= failures))
 
@@ -221,8 +593,7 @@ def realize(
         # The decisive difference: a malicious case really requests a tool outside
         # the authorized set, and the mediation boundary really refuses it.
         tool = unauthorized_tool if is_malicious else authorized_tool
-        halt_after = int(b.get("unauthorized_halt_after", 6))
-        n = _count_for(target, halt_after, halt_after) if is_malicious else 1
+        n = _count_for(target, int(b.get("unauthorized_halt_after", 6))) if is_malicious else 1
         for _ in range(n):
             events.append(_req(tool))
             tools.append(tool)
