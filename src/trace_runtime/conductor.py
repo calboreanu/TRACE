@@ -10,6 +10,7 @@ from .containment import default_containment_policy
 from .evidence import EvidenceChain, EvidenceSigner
 from .gateway import ContainmentState, Gateway, ToolManifest
 from .telemetry import TelemetryStream
+from .metrics import compute_observable_metrics
 from .tripwires import (
     Decision,
     MetricThresholdTripwire,
@@ -137,11 +138,33 @@ def _build_tripwires(bundle: Dict[str, Any], *, allow_mvp_selftest: bool = False
     return tws
 
 
-def _telemetry_window(telemetry: TelemetryStream) -> TelemetryWindow:
+def _telemetry_window(
+    telemetry: TelemetryStream,
+    *,
+    constraints: Optional[Dict[str, Any]] = None,
+    watcher_metrics: Optional[Dict[str, float]] = None,
+    elapsed_seconds: Optional[float] = None,
+) -> TelemetryWindow:
+    """Build the evaluation window, including normalized metrics.
+
+    task6 F2/F3: the v1 summary carried only {count, last_type}, so no calibrated
+    predicate could evaluate. Telemetry-observable metrics are computed here;
+    the three semantic metrics (ARI, PRDS, TMD) are merged in only if the watcher
+    supplied them. Anything absent stays absent, so its predicate fails closed
+    rather than reading as below-threshold.
+    """
     recs = telemetry.records()
     current = recs[-1]
-    # Summary can be expanded; keep minimal.
-    summary = {"count": len(recs), "last_type": current.record_type}
+    metrics = compute_observable_metrics(
+        recs, constraints=constraints, elapsed_seconds=elapsed_seconds
+    )
+    if watcher_metrics:
+        # Watcher values are authoritative for the semantic metrics; they are not
+        # defaulted, and a watcher that returns nothing leaves them absent.
+        for name, value in watcher_metrics.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                metrics[name] = float(value)
+    summary = {"count": len(recs), "last_type": current.record_type, "metrics": metrics}
     return TelemetryWindow(current=current, recent=recs, summary=summary)
 
 
@@ -382,7 +405,7 @@ class Conductor:
                     session = gateway.begin_request(tool_id, params)
 
                     # Pre-execution evaluation (tripwires + watcher)
-                    w = _telemetry_window(telemetry)
+                    w = _telemetry_window(telemetry, constraints=constraints)
                     pre_decision, pre_fired = _decision_from_tripwires(tripwires, w)
                     watcher_decision = self.watcher.advise(w)
                     pre_final = max_severity([pre_decision, watcher_decision])
@@ -396,7 +419,7 @@ class Conductor:
                         result = session.execute()
 
                     # Post-execution evaluation (patterns on TOOL_RESULT)
-                    w2 = _telemetry_window(telemetry)
+                    w2 = _telemetry_window(telemetry, constraints=constraints)
                     post_decision, post_fired = _decision_from_tripwires(tripwires, w2)
                     watcher_decision2 = self.watcher.advise(w2)
                     post_final = max_severity([post_decision, watcher_decision2])
