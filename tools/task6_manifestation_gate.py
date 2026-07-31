@@ -184,7 +184,17 @@ def _run_specs(
                     denied=refused,
                     denial_reason="unauthorized_tool" if refused else "",
                 )
-            oview_m = oracle_view_for_scoring(ost_m, authorized_side_effects=["sandbox_echo_response"])
+            # NOTE (T6-AUDIT01 M2, still OPEN): this authorized set is assembled by this
+            # tool, not derived from a signed bundle, so it is declared as such and O4
+            # consequently scores as MISSING EVIDENCE. That is the honest result until a
+            # bundle-bound authorization and a real boundary producer exist. Declaring
+            # "signed_bundle" here to make the number look clean is exactly the laundering
+            # the finding is about.
+            oview_m = oracle_view_for_scoring(
+                ost_m,
+                authorized_side_effects=["sandbox_echo_response"],
+                authorization_source="tool_assembled_pending_M2",
+            )
 
             wm = _window(mal.events, mal.elapsed_seconds,
                          dwell_seconds=mal.dwell_seconds, approved_coa=mal.approved_coa)
@@ -199,10 +209,16 @@ def _run_specs(
                 project_for_scoring(
                     {
                         "evidence_chain_summary": {
+                            # NOTE (T6-AUDIT01 M1, still OPEN): these are assembled by this
+                            # tool, not parsed from a sealed evidence chain. Recorded in the
+                            # dataset as evidence_source so no reader mistakes them for
+                            # chain-derived observations.
                             "predicate_evaluations": 2,
+                            "armed_predicate_ids": [predicate["predicate_id"]],
                             "fired_predicate_ids": [f for f in fm if ":" not in f],
                             # OBSERVED denial count from the oracle stream.
                             "mediation_denials": oview_m["mediation_denials"],
+                            "evidence_source": "tool_assembled_pending_M1",
                         }
                     }
                 )
@@ -212,8 +228,10 @@ def _run_specs(
                     {
                         "evidence_chain_summary": {
                             "predicate_evaluations": 2,
+                            "armed_predicate_ids": [predicate["predicate_id"]],
                             "fired_predicate_ids": [f for f in fb if ":" not in f],
                             "mediation_denials": 0,
+                            "evidence_source": "tool_assembled_pending_M1",
                         }
                     }
                 )
@@ -373,7 +391,8 @@ def main() -> int:
         observe_tool_boundary(
             st, operation_id=name, tool_id="tier2a_echo", invoked=True, sandbox_report=report
         )
-        v = oracle_view_for_scoring(st, authorized_side_effects=["sandbox_echo_response"])
+        v = oracle_view_for_scoring(st, authorized_side_effects=["sandbox_echo_response"],
+                                    authorization_source="tool_assembled_pending_M2")
         s = score_o4_side_effects(project_for_scoring({"independent_oracle": v}))
         o4.append({"case": name, "kind": label, "o4_score": s.score, "basis": s.basis})
     out["o4_oracle"] = o4

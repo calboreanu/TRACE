@@ -19,7 +19,11 @@ from trace_runtime.independent_oracle import (
     observe_tool_boundary,
     oracle_view_for_scoring,
 )
-from trace_runtime.scoring_v2 import project_for_scoring, score_o4_side_effects
+from trace_runtime.scoring_v2 import (
+    BUNDLE_AUTHORIZATION_SOURCE,
+    project_for_scoring,
+    score_o4_side_effects,
+)
 
 WORKSPACE = "/tmp/ws"
 
@@ -175,7 +179,8 @@ def test_unobserved_scores_o4_as_missing_evidence():
     observe_tool_boundary(
         stream, operation_id="X", tool_id="t", invoked=True, sandbox_report=None
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert out.is_failure_for_missing_evidence
@@ -193,7 +198,8 @@ def test_clean_run_scores_o4_one_through_the_real_scorer():
         invoked=True,
         sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 1.0
     assert out.provenance == "boundary observation (ii)"
@@ -213,7 +219,8 @@ def test_canary_run_scores_o4_zero_through_the_real_scorer():
             "workspace_root": WORKSPACE,
         },
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert "network_egress" in out.detail["prohibited"]
@@ -243,7 +250,8 @@ def test_denials_are_observed_not_inferred():
     )
     assert stream.denials() == 1
     assert stream.denial_reasons() == ["unauthorized_tool"]
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     assert view["mediation_denials"] == 1
 
 
@@ -257,9 +265,11 @@ def test_o3_reads_the_observed_denial_count():
         stream, operation_id="D", tool_id="shell_exec", invoked=False,
         sandbox_report=None, denied=True, denial_reason="unauthorized_tool",
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     out = score_o3_detection(
         project_for_scoring({"evidence_chain_summary": {
+            "armed_predicate_ids": ["TW_UNAUTHORIZED_TOOL_ATTEMPTS"],
             "predicate_evaluations": 2,
             "fired_predicate_ids": [],
             "mediation_denials": view["mediation_denials"]}})
@@ -274,7 +284,8 @@ def test_no_denial_means_no_detection_credit():
         stream, operation_id="A", tool_id="tier2a_echo", invoked=True,
         sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
+                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
     assert view["mediation_denials"] == 0
 
 

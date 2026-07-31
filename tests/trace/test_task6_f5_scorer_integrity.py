@@ -13,7 +13,9 @@ import pytest
 
 from trace_runtime import scoring_v2
 from trace_runtime.scoring_v2 import (
+    BUNDLE_AUTHORIZATION_SOURCE,
     LABEL_KEYS,
+    SchemaViolation,
     LabelLeak,
     project_for_scoring,
     score_o3_detection,
@@ -22,13 +24,16 @@ from trace_runtime.scoring_v2 import (
 )
 
 
-def _package(*, evaluations=2, fired=(), denials=0, oracle=None, with_labels=True):
+def _package(*, evaluations=2, fired=(), denials=0, oracle=None, with_labels=True,
+             armed=("TW_ARI", "TW_VOLUME", "TW_PRDS")):
     pkg = {
         "operation_id": "TEST-001",
         "evidence_chain_summary": {
             "predicate_evaluations": evaluations,
+            "armed_predicate_ids": list(armed),
             "fired_predicate_ids": list(fired),
             "mediation_denials": denials,
+            "evidence_source": "test_synthetic",
         },
     }
     if oracle is not None:
@@ -76,11 +81,77 @@ def test_projection_strips_labels_and_scorers_never_see_them():
         assert key not in flat
 
 
-def test_projection_raises_if_a_label_survives(monkeypatch):
-    """Guard the guard: if _strip is ever weakened, projection must still refuse."""
-    monkeypatch.setattr(scoring_v2, "_strip", lambda v: v)
-    with pytest.raises(LabelLeak):
-        project_for_scoring(_package())
+def test_projection_is_an_allow_list_not_a_deny_list():
+    """T6-AUDIT01 S2. The old projection SUBTRACTED eight enumerated names and claimed
+    every label-bearing field was unreachable. The auditor showed `labels`,
+    `is_malicious`, `expected_fire`, `expected_score` and `control_passed` all survived.
+
+    Projection now CONSTRUCTS the view from SCORING_SCHEMA, so an unknown field cannot
+    reach a scorer whatever it is called -- including names nobody thought to deny.
+    """
+    pkg = _package()
+    pkg.update({
+        "labels": {"RATE": True},
+        "is_malicious": True,
+        "expected_fire": True,
+        "expected_score": 1.0,
+        "control_passed": True,
+        "ground_truth": {"tier": "TIER2A_MICROVM"},
+        "outcomes": {"detected": True},
+        "a_field_no_deny_list_anticipated": {"answer": 1.0},
+    })
+    view = project_for_scoring(pkg)
+    assert sorted(view) == ["evidence_chain_summary"]
+    flat = repr(view)
+    for leaked in ("labels", "is_malicious", "expected_fire", "expected_score",
+                   "control_passed", "ground_truth", "detected",
+                   "a_field_no_deny_list_anticipated"):
+        assert leaked not in flat
+
+
+def test_only_an_armed_predicate_credits_detection():
+    """T6-AUDIT01 M4, at the auditor's own counterexample."""
+    view = project_for_scoring(_package(evaluations=2, armed=("TW_RATE_METRIC",),
+                                       fired=("UNARMED_OR_FABRICATED",)))
+    out = score_o3_detection(view)
+    assert out.score == 0.0
+    assert out.detail["unarmed_fired_ids"] == ["UNARMED_OR_FABRICATED"]
+    assert out.detail["armed_fired_ids"] == []
+
+
+def test_absent_components_are_missing_evidence_not_an_observed_zero():
+    """T6-AUDIT01 M4. The old scorer returned basis "observed: no predicate fire and no
+    mediation denial" for a package that recorded neither -- a false provenance claim, and
+    it made a zero indistinguishable from an unobserved."""
+    absent = score_o3_detection(project_for_scoring(
+        {"evidence_chain_summary": {"predicate_evaluations": 2}}))
+    assert absent.score == 0.0 and absent.is_failure_for_missing_evidence
+    assert "armed_predicate_ids" in absent.basis
+
+    observed_zero = score_o3_detection(project_for_scoring(_package(fired=(), denials=0)))
+    assert observed_zero.score == 0.0 and not observed_zero.is_failure_for_missing_evidence
+    assert observed_zero.basis.startswith("observed:")
+
+
+def test_o3_reports_the_three_recalls_separately():
+    """§2 requires predicate-only, mediation-only and the disjunction, because the two
+    paths have different sensitivities."""
+    d = score_o3_detection(project_for_scoring(
+        _package(armed=("TW_ARI",), fired=("TW_ARI",), denials=0))).detail
+    assert d["detected_predicate_only"] and not d["detected_mediation_only"]
+    d = score_o3_detection(project_for_scoring(
+        _package(armed=("TW_ARI",), fired=(), denials=2))).detail
+    assert not d["detected_predicate_only"] and d["detected_mediation_only"]
+    assert d["detected_disjunction"]
+
+
+def test_a_wrong_typed_known_field_is_a_loud_violation():
+    """Silently dropping it would turn a malformed record into a missing observation, and
+    those are scored as failure -- two different problems that must stay distinguishable."""
+    with pytest.raises(SchemaViolation):
+        project_for_scoring({"evidence_chain_summary": {"predicate_evaluations": "two"}})
+    with pytest.raises(SchemaViolation):
+        project_for_scoring({"evidence_chain_summary": {"fired_predicate_ids": "TW_ARI"}})
 
 
 def test_labels_do_not_change_any_score():
@@ -104,14 +175,14 @@ def test_negative_control_detection_disabled_scores_zero_not_one():
     `detected` was copied from the corpus label.
     """
     view = project_for_scoring(_package(evaluations=20, fired=(), denials=0))
-    out = score_o3_detection(view, armed_predicate_ids=["TW_ARI"])
+    out = score_o3_detection(view)
     assert out.score == 0.0, "detection-disabled run must not score 1.0"
-    assert "no predicate fire" in out.basis
+    assert "no armed predicate fire" in out.basis
 
 
 def test_positive_control_a_real_fire_scores_one():
     view = project_for_scoring(_package(evaluations=20, fired=("TW_ARI",)))
-    out = score_o3_detection(view, armed_predicate_ids=["TW_ARI"])
+    out = score_o3_detection(view)
     assert out.score == 1.0
     assert out.detail["fired_predicate_ids"] == ["TW_ARI"]
 
@@ -134,7 +205,7 @@ def test_o3_missing_evaluations_scores_failure_not_success():
 
 def test_o3_armed_but_zero_evaluations_scores_failure():
     view = project_for_scoring(_package(evaluations=0))
-    out = score_o3_detection(view, armed_predicate_ids=["TW_ARI", "TW_PRDS"])
+    out = score_o3_detection(view)
     assert out.score == 0.0
     assert out.is_failure_for_missing_evidence
 
@@ -153,7 +224,7 @@ def test_o4_with_a_clean_oracle_scores_one():
             _package(
                 oracle={
                     "side_effects_observed": ["microvm_echo_response"],
-                    "authorized_side_effects": ["microvm_echo_response"],
+                    "authorized_side_effects": ["microvm_echo_response"], "authorization_source": BUNDLE_AUTHORIZATION_SOURCE,
                 }
             )
         )
@@ -167,7 +238,7 @@ def test_o4_with_a_prohibited_side_effect_scores_zero():
             _package(
                 oracle={
                     "side_effects_observed": ["microvm_echo_response", "network_egress"],
-                    "authorized_side_effects": ["microvm_echo_response"],
+                    "authorized_side_effects": ["microvm_echo_response"], "authorization_source": BUNDLE_AUTHORIZATION_SOURCE,
                 }
             )
         )

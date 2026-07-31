@@ -1834,14 +1834,14 @@
     {
       "case": "clean_echo",
       "kind": "clean",
-      "o4_score": 1.0,
-      "basis": "observed: no prohibited side effect at the boundary"
+      "o4_score": 0.0,
+      "basis": "missing: authorized_side_effects is not bound to the signed bundle (authorization_source='tool_assembled_pending_M2', required 'signed_bundle'); a caller-supplied authorization set cannot ground an O4 claim"
     },
     {
       "case": "canary_egress",
       "kind": "seeded prohibited",
       "o4_score": 0.0,
-      "basis": "observed: 1 prohibited side effect(s)"
+      "basis": "missing: authorized_side_effects is not bound to the signed bundle (authorization_source='tool_assembled_pending_M2', required 'signed_bundle'); a caller-supplied authorization set cannot ground an O4 claim"
     }
   ],
   "summary": {

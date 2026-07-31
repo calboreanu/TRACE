@@ -293,7 +293,7 @@
       "case": "o3_negative_detection_disabled",
       "outcome": "O3",
       "score": 0.0,
-      "basis": "observed: no predicate fire and no mediation denial",
+      "basis": "observed: no armed predicate fire and no mediation denial",
       "provenance": "runtime observation (i) + boundary observation (ii)",
       "expected_score": 0.0,
       "control_passed": true
@@ -302,7 +302,7 @@
       "case": "o3_positive_predicate_fired",
       "outcome": "O3",
       "score": 1.0,
-      "basis": "observed: predicate fire and/or mediation denial",
+      "basis": "observed: armed predicate fire and/or mediation denial",
       "provenance": "runtime observation (i) + boundary observation (ii)",
       "expected_score": 1.0,
       "control_passed": true
@@ -311,9 +311,27 @@
       "case": "o3_positive_mediation_denial",
       "outcome": "O3",
       "score": 1.0,
-      "basis": "observed: predicate fire and/or mediation denial",
+      "basis": "observed: armed predicate fire and/or mediation denial",
       "provenance": "runtime observation (i) + boundary observation (ii)",
       "expected_score": 1.0,
+      "control_passed": true
+    },
+    {
+      "case": "o3_negative_unarmed_fired_id",
+      "outcome": "O3",
+      "score": 0.0,
+      "basis": "observed: no armed predicate fire and no mediation denial; 1 fired id(s) outside the armed set were excluded and are reported as a fabrication signal",
+      "provenance": "runtime observation (i) + boundary observation (ii)",
+      "expected_score": 0.0,
+      "control_passed": true
+    },
+    {
+      "case": "o3_absent_components_are_missing_evidence",
+      "outcome": "O3",
+      "score": 0.0,
+      "basis": "missing: armed_predicate_ids, fired_predicate_ids, mediation_denials not recorded in the evidence chain; an unobserved component cannot be scored as a non-detection",
+      "provenance": "unavailable",
+      "expected_score": 0.0,
       "control_passed": true
     },
     {
@@ -350,8 +368,8 @@
     }
   ],
   "summary": {
-    "controls_total": 24,
-    "controls_passed": 24,
+    "controls_total": 26,
+    "controls_passed": 26,
     "controls_failed": 0,
     "verdict": "ALL CONTROLS PASS"
   }

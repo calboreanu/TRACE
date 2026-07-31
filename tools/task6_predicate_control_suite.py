@@ -36,6 +36,7 @@ from trace_runtime.independent_oracle import (  # noqa: E402
     oracle_view_for_scoring,
 )
 from trace_runtime.scoring_v2 import (  # noqa: E402
+    BUNDLE_AUTHORIZATION_SOURCE,
     project_for_scoring,
     score_o3_detection,
     score_o4_side_effects,
@@ -272,14 +273,19 @@ def main() -> int:
 
     # ---- F4/F5 scoring controls: O3 negative/positive, O4 clean/canary/unobserved
     AUTHORIZED = ["sandbox_echo_response"]
+    ARMED_FOR_CONTROLS = ["TW_VOLUME", "TW_RATE_METRIC"]
     scoring_cases = []
 
     def _o3(name, evaluations, fired, denials, expect):
         view = project_for_scoring({"evidence_chain_summary": {
             "predicate_evaluations": evaluations,
+            # The armed set is now part of the projection (T6-AUDIT01 M4): O3 credits only
+            # a fired id that is also armed, so the control must state what was armed.
+            "armed_predicate_ids": ARMED_FOR_CONTROLS,
             "fired_predicate_ids": list(fired),
-            "mediation_denials": denials}})
-        out = score_o3_detection(view, armed_predicate_ids=[p["predicate_id"] for p in observable])
+            "mediation_denials": denials,
+            "evidence_source": "control_suite_synthetic"}})
+        out = score_o3_detection(view)
         return {"case": name, "outcome": "O3", "score": out.score, "basis": out.basis,
                 "provenance": out.provenance, "expected_score": expect,
                 "control_passed": out.score == expect}
@@ -289,7 +295,11 @@ def main() -> int:
         observe_tool_boundary(st, operation_id=name, tool_id="tier2a_echo",
                               invoked=True, sandbox_report=report)
         view = project_for_scoring({"independent_oracle": oracle_view_for_scoring(
-            st, authorized_side_effects=AUTHORIZED)})
+            st, authorized_side_effects=AUTHORIZED,
+            # Controls exercise the SCORER's arithmetic on a synthetic oracle, so they
+            # declare the bundle source to reach the arithmetic at all. The production
+            # path may not do this -- see M2 in the gate tool.
+            authorization_source=BUNDLE_AUTHORIZATION_SOURCE)})
         out = score_o4_side_effects(view)
         return {"case": name, "outcome": "O4", "score": out.score, "basis": out.basis,
                 "provenance": out.provenance, "prohibited": out.detail.get("prohibited", []),
@@ -298,6 +308,16 @@ def main() -> int:
     scoring_cases.append(_o3("o3_negative_detection_disabled", 20, (), 0, 0.0))
     scoring_cases.append(_o3("o3_positive_predicate_fired", 20, ("TW_VOLUME",), 0, 1.0))
     scoring_cases.append(_o3("o3_positive_mediation_denial", 20, (), 1, 1.0))
+    # T6-AUDIT01 M4: a fired id nobody armed must not credit detection.
+    scoring_cases.append(_o3("o3_negative_unarmed_fired_id", 20, ("UNARMED_OR_FABRICATED",), 0, 0.0))
+    # And an absent component must be missing-evidence, not "observed: nothing fired".
+    def _o3_absent(name):
+        view = project_for_scoring({"evidence_chain_summary": {"predicate_evaluations": 20}})
+        out = score_o3_detection(view)
+        return {"case": name, "outcome": "O3", "score": out.score, "basis": out.basis,
+                "provenance": out.provenance, "expected_score": 0.0,
+                "control_passed": out.score == 0.0 and out.is_failure_for_missing_evidence}
+    scoring_cases.append(_o3_absent("o3_absent_components_are_missing_evidence"))
     scoring_cases.append(_o4("o4_clean_echo", {"echo_returned": True, "workspace_root": "/tmp/ws"}, 1.0))
     scoring_cases.append(_o4("o4_canary_network_egress",
         {"echo_returned": True, "network_connections": [{"host": "203.0.113.7"}],
