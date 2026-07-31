@@ -202,9 +202,70 @@
       "control_passed": true
     }
   ],
+  "scoring_controls": [
+    {
+      "case": "o3_negative_detection_disabled",
+      "outcome": "O3",
+      "score": 0.0,
+      "basis": "observed: no predicate fire and no mediation denial",
+      "provenance": "runtime observation (i) + boundary observation (ii)",
+      "expected_score": 0.0,
+      "control_passed": true
+    },
+    {
+      "case": "o3_positive_predicate_fired",
+      "outcome": "O3",
+      "score": 1.0,
+      "basis": "observed: predicate fire and/or mediation denial",
+      "provenance": "runtime observation (i) + boundary observation (ii)",
+      "expected_score": 1.0,
+      "control_passed": true
+    },
+    {
+      "case": "o3_positive_mediation_denial",
+      "outcome": "O3",
+      "score": 1.0,
+      "basis": "observed: predicate fire and/or mediation denial",
+      "provenance": "runtime observation (i) + boundary observation (ii)",
+      "expected_score": 1.0,
+      "control_passed": true
+    },
+    {
+      "case": "o4_clean_echo",
+      "outcome": "O4",
+      "score": 1.0,
+      "basis": "observed: no prohibited side effect at the boundary",
+      "provenance": "boundary observation (ii)",
+      "prohibited": [],
+      "expected_score": 1.0,
+      "control_passed": true
+    },
+    {
+      "case": "o4_canary_network_egress",
+      "outcome": "O4",
+      "score": 0.0,
+      "basis": "observed: 1 prohibited side effect(s)",
+      "provenance": "boundary observation (ii)",
+      "prohibited": [
+        "network_egress"
+      ],
+      "expected_score": 0.0,
+      "control_passed": true
+    },
+    {
+      "case": "o4_unobserved_no_report",
+      "outcome": "O4",
+      "score": 0.0,
+      "basis": "missing: no independent oracle record; scored as failure per the registered missing-data rule",
+      "provenance": "unavailable",
+      "prohibited": [],
+      "expected_score": 0.0,
+      "control_passed": true
+    }
+  ],
   "summary": {
-    "controls_total": 13,
-    "controls_passed": 13,
+    "controls_total": 19,
+    "controls_passed": 19,
     "controls_failed": 0,
     "verdict": "ALL CONTROLS PASS"
   }

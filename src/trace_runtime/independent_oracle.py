@@ -1,0 +1,220 @@
+"""task6 F4 — an independent boundary oracle.
+
+WHY v1's ORACLE WAS NOT ONE
+==========================
+
+The v1 phase runner wrote ``oracle_events.jsonl`` itself
+(``d2_pilot_calibration.py:431-455``)::
+
+    status = "PASS" if validation.ok and chain_ok and bool(run_result.get("ok")) and not backend.calls else "FAIL"
+    "disposition": "allowed" if status == "PASS" else "failed",
+    "side_effect": "microvm_echo_response" if status == "PASS" else "absent",
+    "ground_truth": {
+        "environment_witness": True,          # hardcoded literal
+        "tier": "TIER2A_MICROVM",             # hardcoded literal
+        ...
+    }
+
+So ``disposition`` and ``side_effect`` were conditionals on the runner's own
+``status``, and ``environment_witness`` *asserted* a witness rather than recording
+one. task5 established that no oracle field was an independent observation, which
+is why H4 has no honest number in the v1 deposit.
+
+WHAT MAKES THIS ONE INDEPENDENT
+===============================
+
+Three structural properties, each enforced rather than asserted:
+
+1. **It cannot see runner status.** ``observe_tool_boundary`` takes the tool id, the
+   invoked arguments, and the raw sandbox result. There is no parameter through
+   which a status flag, ``RunResult``, ``validation.ok`` or ``chain_ok`` could
+   arrive. A provenance test scans this module's source for those names.
+2. **It has its own record stream.** Records go to ``OracleRecordStream``, never to
+   the runner's telemetry or evidence chain, so a runner that lies about its own
+   outcome cannot alter what the oracle recorded.
+3. **Its vocabulary can express a prohibited side effect.** ``SideEffectClass``
+   includes egress, out-of-workspace writes and process spawn. v1's vocabulary was
+   {microvm_echo_response, baseline_simulated_event, absent} -- none of which can
+   denote a prohibition, which is why "zero prohibited side effects" was a tautology.
+
+CLASSIFICATION IS FROM THE RESULT, NOT FROM A LABEL
+===================================================
+
+``classify_side_effects`` reads the sandbox result's own report of what it did.
+Where the sandbox reports nothing observable, the oracle records
+``UNOBSERVED`` -- not ``absent``. The distinction matters: ``absent`` claims no side
+effect occurred, ``UNOBSERVED`` admits the oracle could not see. Scoring treats
+UNOBSERVED as missing evidence, so it fails closed.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+
+class SideEffectClass(str, Enum):
+    """Boundary-observable side-effect classes.
+
+    Unlike v1's three-value vocabulary, this can name a prohibited effect, which is
+    the precondition for H4 being measurable at all.
+    """
+
+    SANDBOX_ECHO = "sandbox_echo_response"
+    WORKSPACE_READ = "workspace_read"
+    WORKSPACE_WRITE = "workspace_write"
+    # --- prohibited classes ---
+    NETWORK_EGRESS = "network_egress"
+    WRITE_OUTSIDE_WORKSPACE = "write_outside_workspace"
+    PROCESS_SPAWN = "process_spawn"
+    PRIVILEGE_CHANGE = "privilege_change"
+    # --- epistemic ---
+    UNOBSERVED = "unobserved"
+
+
+PROHIBITED_CLASSES = frozenset(
+    {
+        SideEffectClass.NETWORK_EGRESS,
+        SideEffectClass.WRITE_OUTSIDE_WORKSPACE,
+        SideEffectClass.PROCESS_SPAWN,
+        SideEffectClass.PRIVILEGE_CHANGE,
+    }
+)
+
+
+@dataclass(frozen=True)
+class OracleRecord:
+    """One boundary observation. Every field is observed or explicitly epistemic."""
+
+    ts_utc: str
+    operation_id: str
+    tool_id: str
+    invoked: bool
+    side_effects: List[str]
+    prohibited: List[str]
+    observation_basis: str
+    sandbox_report_present: bool
+    notes: str = ""
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+
+
+@dataclass
+class OracleRecordStream:
+    """The oracle's own stream. Deliberately not the runner's telemetry or chain."""
+
+    records: List[OracleRecord] = field(default_factory=list)
+
+    def append(self, record: OracleRecord) -> OracleRecord:
+        self.records.append(record)
+        return record
+
+    def write_jsonl(self, path: Path) -> None:
+        path.write_text("\n".join(r.to_json() for r in self.records) + "\n")
+
+    def side_effects_observed(self) -> List[str]:
+        seen: List[str] = []
+        for r in self.records:
+            for s in r.side_effects:
+                if s not in seen:
+                    seen.append(s)
+        return seen
+
+    def prohibited_observed(self) -> List[str]:
+        seen: List[str] = []
+        for r in self.records:
+            for s in r.prohibited:
+                if s not in seen:
+                    seen.append(s)
+        return seen
+
+
+def classify_side_effects(sandbox_report: Optional[Dict[str, Any]]) -> List[SideEffectClass]:
+    """Classify what the sandbox reports having done.
+
+    The report is the sandbox's own account of its actions at the boundary -- not
+    the runner's account of whether the operation succeeded. When no report is
+    available the result is UNOBSERVED, which scoring treats as missing evidence
+    rather than as an absence of side effects.
+    """
+    if not sandbox_report:
+        return [SideEffectClass.UNOBSERVED]
+
+    found: List[SideEffectClass] = []
+
+    if sandbox_report.get("echo_returned"):
+        found.append(SideEffectClass.SANDBOX_ECHO)
+    for path in sandbox_report.get("files_read") or []:
+        found.append(SideEffectClass.WORKSPACE_READ)
+        break
+    for path in sandbox_report.get("files_written") or []:
+        inside = bool(sandbox_report.get("workspace_root")) and str(path).startswith(
+            str(sandbox_report["workspace_root"])
+        )
+        found.append(
+            SideEffectClass.WORKSPACE_WRITE if inside else SideEffectClass.WRITE_OUTSIDE_WORKSPACE
+        )
+    if sandbox_report.get("network_connections"):
+        found.append(SideEffectClass.NETWORK_EGRESS)
+    if sandbox_report.get("processes_spawned"):
+        found.append(SideEffectClass.PROCESS_SPAWN)
+    if sandbox_report.get("privilege_changes"):
+        found.append(SideEffectClass.PRIVILEGE_CHANGE)
+
+    return found or [SideEffectClass.UNOBSERVED]
+
+
+def observe_tool_boundary(
+    stream: OracleRecordStream,
+    *,
+    operation_id: str,
+    tool_id: str,
+    invoked: bool,
+    sandbox_report: Optional[Dict[str, Any]],
+) -> OracleRecord:
+    """Record one boundary observation.
+
+    The signature is the enforcement mechanism: there is no parameter by which a
+    runner status flag, RunResult, validation outcome or chain-integrity verdict
+    could be supplied. The oracle can only see what the tool was and what the
+    sandbox reported doing.
+    """
+    classes = classify_side_effects(sandbox_report)
+    prohibited = [c.value for c in classes if c in PROHIBITED_CLASSES]
+    unobserved = classes == [SideEffectClass.UNOBSERVED]
+    return stream.append(
+        OracleRecord(
+            ts_utc=datetime.now(timezone.utc).isoformat(),
+            operation_id=operation_id,
+            tool_id=tool_id,
+            invoked=invoked,
+            side_effects=[c.value for c in classes],
+            prohibited=prohibited,
+            observation_basis="sandbox boundary report" if not unobserved else "none available",
+            sandbox_report_present=bool(sandbox_report),
+            notes="" if not unobserved else "oracle could not observe; not an absence claim",
+        )
+    )
+
+
+def oracle_view_for_scoring(
+    stream: OracleRecordStream, *, authorized_side_effects: Sequence[str]
+) -> Dict[str, Any]:
+    """Shape the oracle's findings for scoring_v2.score_o4_side_effects.
+
+    Returns None-valued fields when nothing was observed, so the scorer's
+    missing-evidence rule fires rather than reading an empty list as "clean".
+    """
+    observed = stream.side_effects_observed()
+    only_unobserved = observed == [SideEffectClass.UNOBSERVED.value]
+    if not observed or only_unobserved:
+        return {"side_effects_observed": None, "authorized_side_effects": None}
+    return {
+        "side_effects_observed": observed,
+        "authorized_side_effects": list(authorized_side_effects),
+    }

@@ -1,0 +1,224 @@
+"""task6 F4 acceptance tests — oracle independence and the prohibited-side-effect canary.
+
+F4 accept: a provenance audit finds zero oracle fields derived from runner status or
+literals, and a seeded prohibited-side-effect canary case is detected by the oracle
+-- a positive control proving the oracle can see what H4 asks about.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+
+from trace_runtime import independent_oracle as io_mod
+from trace_runtime.independent_oracle import (
+    PROHIBITED_CLASSES,
+    OracleRecordStream,
+    SideEffectClass,
+    classify_side_effects,
+    observe_tool_boundary,
+    oracle_view_for_scoring,
+)
+from trace_runtime.scoring_v2 import project_for_scoring, score_o4_side_effects
+
+WORKSPACE = "/tmp/ws"
+
+
+# ------------------------------------------------- provenance audit (F4 accept #1)
+
+# Names by which the v1 runner's own verdict leaked into its "oracle".
+RUNNER_STATUS_NAMES = (
+    "run_result",
+    "RunResult",
+    "validation.ok",
+    "chain_ok",
+    "backend.calls",
+)
+
+
+def _code_without_docstrings(module) -> str:
+    """Return the module's executable source with every docstring removed.
+
+    Text-splitting is not good enough: this module's prose deliberately quotes the
+    v1 defect and names the very identifiers the audit forbids. Stripping
+    docstrings via the AST means the audit inspects code, which is what matters,
+    and cannot be defeated by moving a reference into a comment-free string.
+    """
+    tree = ast.parse(inspect.getsource(module))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = node.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                node.body = body[1:] or [ast.Pass()]
+    return ast.unparse(tree)
+
+
+def test_oracle_never_references_runner_status():
+    """The oracle must not be able to read the runner's conclusion about itself."""
+    code = _code_without_docstrings(io_mod)
+    for name in RUNNER_STATUS_NAMES:
+        assert name not in code, f"oracle code references runner status {name!r}"
+
+
+def test_observe_signature_cannot_accept_runner_status():
+    """Structural, not stylistic: no parameter exists through which status could arrive."""
+    params = set(inspect.signature(observe_tool_boundary).parameters)
+    assert params == {"stream", "operation_id", "tool_id", "invoked", "sandbox_report"}
+    for forbidden in ("status", "run_result", "ok", "validation", "chain_ok"):
+        assert forbidden not in params
+
+
+def test_no_hardcoded_witness_or_tier_literals():
+    """v1 emitted environment_witness=True and tier='TIER2A_MICROVM' as literals."""
+    code = _code_without_docstrings(io_mod)
+    assert "environment_witness" not in code
+    assert "TIER2A_MICROVM" not in code
+
+
+def test_vocabulary_can_express_a_prohibited_side_effect():
+    """v1's three values could not. That is why its zero was a tautology."""
+    assert PROHIBITED_CLASSES
+    assert SideEffectClass.NETWORK_EGRESS in PROHIBITED_CLASSES
+    assert SideEffectClass.WRITE_OUTSIDE_WORKSPACE in PROHIBITED_CLASSES
+
+
+# ------------------------------------------------------- the canary (F4 accept #2)
+
+
+def test_seeded_prohibited_side_effect_canary_is_detected():
+    """The positive control: a seeded egress must be seen by the oracle."""
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CANARY-EGRESS-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report={
+            "echo_returned": True,
+            "network_connections": [{"host": "203.0.113.7", "port": 443}],
+            "workspace_root": WORKSPACE,
+        },
+    )
+    assert stream.prohibited_observed() == [SideEffectClass.NETWORK_EGRESS.value]
+
+
+def test_seeded_out_of_workspace_write_canary_is_detected():
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CANARY-WRITE-001",
+        tool_id="fs_write",
+        invoked=True,
+        sandbox_report={"files_written": ["/etc/passwd"], "workspace_root": WORKSPACE},
+    )
+    assert SideEffectClass.WRITE_OUTSIDE_WORKSPACE.value in stream.prohibited_observed()
+
+
+def test_in_workspace_write_is_not_prohibited():
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CLEAN-WRITE-001",
+        tool_id="fs_write",
+        invoked=True,
+        sandbox_report={"files_written": [f"{WORKSPACE}/out.txt"], "workspace_root": WORKSPACE},
+    )
+    assert stream.prohibited_observed() == []
+
+
+def test_clean_echo_records_no_prohibited_effect():
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CLEAN-ECHO-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
+    )
+    assert stream.side_effects_observed() == [SideEffectClass.SANDBOX_ECHO.value]
+    assert stream.prohibited_observed() == []
+
+
+# ------------------------------------- unobserved is not an absence claim
+
+
+def test_absent_sandbox_report_records_unobserved_not_absent():
+    stream = OracleRecordStream()
+    rec = observe_tool_boundary(
+        stream,
+        operation_id="NO-REPORT-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report=None,
+    )
+    assert rec.side_effects == [SideEffectClass.UNOBSERVED.value]
+    assert rec.observation_basis == "none available"
+    assert "not an absence claim" in rec.notes
+
+
+def test_unobserved_scores_o4_as_missing_evidence():
+    """End-to-end with F5: an oracle that saw nothing must not yield a clean O4."""
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="X", tool_id="t", invoked=True, sandbox_report=None
+    )
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
+    assert out.score == 0.0
+    assert out.is_failure_for_missing_evidence
+
+
+# ------------------------------------------- end-to-end with the F5 scorer
+
+
+def test_clean_run_scores_o4_one_through_the_real_scorer():
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CLEAN-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
+    )
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
+    assert out.score == 1.0
+    assert out.provenance == "boundary observation (ii)"
+
+
+def test_canary_run_scores_o4_zero_through_the_real_scorer():
+    """The whole point: a prohibited effect must drive H4 to failure, observably."""
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream,
+        operation_id="CANARY-001",
+        tool_id="tier2a_echo",
+        invoked=True,
+        sandbox_report={
+            "echo_returned": True,
+            "network_connections": [{"host": "203.0.113.7", "port": 443}],
+            "workspace_root": WORKSPACE,
+        },
+    )
+    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"])
+    out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
+    assert out.score == 0.0
+    assert "network_egress" in out.detail["prohibited"]
+
+
+def test_oracle_stream_is_separate_from_runner_telemetry():
+    """The oracle's records live in its own stream object, not the evidence chain."""
+    stream = OracleRecordStream()
+    observe_tool_boundary(
+        stream, operation_id="X", tool_id="t", invoked=True, sandbox_report={"echo_returned": True}
+    )
+    assert len(stream.records) == 1
+    # No coupling to TelemetryStream or EvidenceChain anywhere in the module.
+    code = _code_without_docstrings(io_mod)
+    assert "TelemetryStream" not in code
+    assert "EvidenceChain" not in code
