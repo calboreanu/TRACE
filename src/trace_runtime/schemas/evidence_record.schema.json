@@ -20,7 +20,7 @@
     },
     "event_type": {
       "type": "string",
-      "description": "Known types: OP_START, TOOL_INVOCATION, STEP_DECISION, CONTAINMENT_ESCALATE, COA_SWITCH, SAFE_STATE_ENTER, OP_END, CHAIN_SEALED"
+      "description": "Known types: OP_START, PREDICATES_ARMED, TOOL_INVOCATION, STEP_DECISION, CONTAINMENT_ESCALATE, COA_SWITCH, SAFE_STATE_ENTER, OP_END, CHAIN_SEALED"
     },
     "context": {
       "type": "object",

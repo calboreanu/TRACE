@@ -187,6 +187,65 @@
         }
       }
     },
+    "tripwire_predicates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "predicate_id",
+          "metric",
+          "operator",
+          "threshold",
+          "on_trigger",
+          "window"
+        ],
+        "properties": {
+          "predicate_id": {"type": "string"},
+          "metric": {
+            "type": "string",
+            "enum": [
+              "ARI",
+              "PRDS",
+              "TMD",
+              "RATE",
+              "VOLUME",
+              "DURATION",
+              "ERROR_RATE",
+              "UNAUTHORIZED_TOOL_ATTEMPTS"
+            ]
+          },
+          "operator": {
+            "type": "string",
+            "enum": ["GT", "GTE", "LT", "LTE", "EQ", "NEQ"]
+          },
+          "threshold": {"type": "number"},
+          "on_trigger": {
+            "type": "string",
+            "enum": ["CONTINUE", "ESCALATE", "HALT"]
+          },
+          "window": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "size"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["EVENT_COUNT", "TIME_SECONDS"]
+              },
+              "size": {"type": "integer", "minimum": 1}
+            }
+          },
+          "enabled": {"type": "boolean"},
+          "description": {"type": "string"},
+          "rationale": {"type": "string"},
+          "parameters": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    },
     "signature": {
       "type": "object",
       "additionalProperties": false,

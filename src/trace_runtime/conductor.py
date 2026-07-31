@@ -316,6 +316,20 @@ class Conductor:
         tripwires = _build_tripwires(
             bundle, allow_mvp_selftest=self.allow_mvp_selftest_tripwires
         )
+        armed_predicate_ids = [str(t.tripwire_id) for t in tripwires]
+        evidence.append_event(
+            "PREDICATES_ARMED",
+            {
+                "armed_predicate_ids": armed_predicate_ids,
+                "predicate_count": len(armed_predicate_ids),
+                "source": (
+                    "signed_bundle.tripwire_predicates"
+                    if bundle.get("tripwire_predicates")
+                    else "mvp_selftest"
+                ),
+            },
+            containment_level=containment.level,
+        )
 
         coa_by_id = _coa_map(bundle)
         active_coa_id, fallback_queue = _resolve_active_coa(bundle)

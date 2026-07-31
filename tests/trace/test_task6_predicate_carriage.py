@@ -13,13 +13,25 @@ G9 configuration or from runtime construction. No value is a fixture echo.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from trace_runtime.bundle import compute_bundle_hash
 from trace_runtime.conductor import (
     BundlePredicatesMissing,
+    Conductor,
     _build_tripwires,
     _decision_from_tripwires,
 )
+from trace_runtime.crypto import (
+    b64e,
+    generate_ecdsa_p256_keypair,
+    save_private_key_pem,
+    save_public_key_pem,
+    sign_ecdsa_p256,
+)
+from trace_runtime.evidence import EvidenceSigner, load_chain, verify_chain
 from trace_runtime.telemetry import TelemetryRecord
 from trace_runtime.tripwires import MetricThresholdTripwire, MetricUnavailable, TelemetryWindow
 
@@ -60,6 +72,95 @@ def test_bundle_arms_exactly_the_eight_calibrated_predicates():
     assert [t.tripwire_id for t in tws] == [p["predicate_id"] for p in G9_PREDICATES]
     assert len(tws) == 8
     assert all(isinstance(t, MetricThresholdTripwire) for t in tws)
+
+
+def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
+    governance_private, governance_public = generate_ecdsa_p256_keypair()
+    evidence_private, evidence_public = generate_ecdsa_p256_keypair()
+    save_public_key_pem(governance_public, tmp_path / "governance-public.pem")
+    save_private_key_pem(evidence_private, tmp_path / "evidence-private.pem")
+    save_public_key_pem(evidence_public, tmp_path / "evidence-public.pem")
+
+    tool_schema = {
+        "type": "object",
+        "properties": {"msg": {"type": "string"}},
+        "required": ["msg"],
+    }
+    tool_hash = __import__("hashlib").sha256(
+        json.dumps(
+            tool_schema,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    bundle = {
+        "bundle_id": "task6-m5-armed-evidence",
+        "bundle_version": "1.0.0",
+        "safe_state_id": "HALT",
+        "authorized_tools": ["echo"],
+        "tool_hashes": {"echo": tool_hash},
+        "constraints": {},
+        "coa": {
+            "default_coa_id": "A",
+            "coas": [
+                {
+                    "coa_id": "A",
+                    "steps": [
+                        {"step_id": "s1", "tool_id": "echo", "params": {"msg": "hi"}}
+                    ],
+                }
+            ],
+        },
+        "decision_tree": {
+            "start": "exec",
+            "nodes": [
+                {
+                    "id": "exec",
+                    "kind": "EXECUTE_STEP",
+                    "edges": [{"when": {"signal": "HALT"}, "to": "safe"}],
+                    "default": "end",
+                },
+                {"id": "safe", "kind": "SAFE_STATE", "default": "end"},
+                {"id": "end", "kind": "END", "default": "end"},
+            ],
+        },
+        "tripwire_predicates": G9_PREDICATES,
+        "signature": {
+            "alg": "ECDSA_P256_SHA256",
+            "pubkey_id": "task6-governance",
+            "sig_b64": "",
+        },
+    }
+    bundle["bundle_hash"] = compute_bundle_hash(bundle)
+    bundle["signature"]["sig_b64"] = b64e(
+        sign_ecdsa_p256(governance_private, bytes.fromhex(bundle["bundle_hash"]))
+    )
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+
+    output_dir = tmp_path / "evidence"
+    output_dir.mkdir()
+    result = Conductor(
+        bundle_path=bundle_path,
+        governance_pubkey=tmp_path / "governance-public.pem",
+        evidence_signer=EvidenceSigner(
+            key_id="task6-evidence",
+            private_key_path=tmp_path / "evidence-private.pem",
+        ),
+        out_dir=output_dir,
+    ).run_demo()
+
+    assert result.ok, result.reason
+    records = load_chain(output_dir / "evidence.jsonl")
+    assert verify_chain(records, bundle["bundle_hash"], tmp_path / "evidence-public.pem")[0]
+    armed_records = [r for r in records if r["event_type"] == "PREDICATES_ARMED"]
+    assert len(armed_records) == 1
+    assert armed_records[0]["body"] == {
+        "armed_predicate_ids": [p["predicate_id"] for p in G9_PREDICATES],
+        "predicate_count": 8,
+        "source": "signed_bundle.tripwire_predicates",
+    }
 
 
 def test_predicateless_bundle_is_refused_loudly_not_silently_degraded():

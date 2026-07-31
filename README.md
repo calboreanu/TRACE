@@ -124,9 +124,8 @@ trace audit verify ./examples/bundle.signed.json ./out/evidence.jsonl --public-k
 ## Notes on determinism and canonical JSON
 
 - Telemetry records include both a **logical_time** (deterministic tick counter) and an optional wall-clock timestamp.
-- The evidence chain uses a simple canonical JSON encoder (`sort_keys=True` etc.).
-  - To avoid cross-implementation mismatches, the runtime **rejects floats** in hash-covered structures.
-  - For production, implement full RFC 8785 (JCS) number normalization.
+- Signed bundles and evidence records use RFC 8785 JSON Canonicalization Scheme
+  (JCS), including deterministic number serialization for calibrated thresholds.
 
 ## Repository layout
 
