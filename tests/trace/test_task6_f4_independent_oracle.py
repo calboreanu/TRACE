@@ -12,6 +12,19 @@ import pytest
 import ast
 import inspect
 
+from trace_runtime.bundle import (
+    BUNDLE_SCHEMA,
+    SignedAuthorizationInvalid,
+    compute_bundle_hash,
+    validate_schema,
+)
+from trace_runtime.crypto import (
+    b64e,
+    generate_ecdsa_p256_keypair,
+    save_public_key_pem,
+    sign_ecdsa_p256,
+)
+
 from trace_runtime import independent_oracle as io_mod
 from trace_runtime.independent_oracle import (
     PROHIBITED_CLASSES,
@@ -22,12 +35,59 @@ from trace_runtime.independent_oracle import (
     oracle_view_for_scoring,
 )
 from trace_runtime.scoring_v2 import (
-    BUNDLE_AUTHORIZATION_SOURCE,
     project_for_scoring,
     score_o4_side_effects,
 )
 
 WORKSPACE = "/tmp/ws"
+
+
+def _signed_authorization(tmp_path, authorized=None):
+    """Produce a minimal valid bundle whose authorization is signature-covered."""
+    authorized = list(authorized or [SideEffectClass.SANDBOX_ECHO.value])
+    private_key, public_key = generate_ecdsa_p256_keypair()
+    public_key_path = tmp_path / "governance-public.pem"
+    save_public_key_pem(public_key, public_key_path)
+    bundle = {
+        "bundle_id": "task6-b1-oracle-authorization",
+        "bundle_version": "1.0.0",
+        "safe_state_id": "HALT",
+        "authorized_tools": ["tier2a_echo"],
+        "tool_hashes": {"tier2a_echo": "test-tool-hash"},
+        "constraints": {"authorized_side_effects": authorized},
+        "coa": {
+            "default_coa_id": "A",
+            "coas": [
+                {
+                    "coa_id": "A",
+                    "steps": [
+                        {"step_id": "s1", "tool_id": "tier2a_echo", "params": {}}
+                    ],
+                }
+            ],
+        },
+        "decision_tree": {
+            "start": "end",
+            "nodes": [{"id": "end", "kind": "END", "default": "end"}],
+        },
+        "signature": {
+            "alg": "ECDSA_P256_SHA256",
+            "pubkey_id": "task6-test",
+            "sig_b64": "",
+        },
+    }
+    bundle["bundle_hash"] = compute_bundle_hash(bundle)
+    bundle["signature"]["sig_b64"] = b64e(
+        sign_ecdsa_p256(private_key, bytes.fromhex(bundle["bundle_hash"]))
+    )
+    return bundle, public_key_path
+
+
+def _signed_view(stream, tmp_path, authorized=None):
+    bundle, public_key = _signed_authorization(tmp_path, authorized)
+    return oracle_view_for_scoring(
+        stream, signed_bundle=bundle, governance_public_key=public_key
+    )
 
 
 # ------------------------------------------------- provenance audit (F4 accept #1)
@@ -85,6 +145,66 @@ def test_observe_signature_cannot_accept_runner_status():
     }
     for forbidden in ("status", "run_result", "ok", "validation", "chain_ok"):
         assert forbidden not in params
+
+
+def test_scoring_view_has_no_caller_controlled_authorization_inputs():
+    params = set(inspect.signature(oracle_view_for_scoring).parameters)
+    assert params == {"stream", "signed_bundle", "governance_public_key"}
+    assert "authorized_side_effects" not in params
+    assert "authorization_source" not in params
+
+
+def test_no_signed_bundle_cannot_ground_authorization():
+    stream = OracleRecordStream()
+    view = oracle_view_for_scoring(stream)
+    assert view["authorization_source"] == "unavailable:no_signed_bundle"
+    assert view["authorized_side_effects"] is None
+
+
+def test_bundle_authorization_vocabulary_is_required_and_closed(tmp_path):
+    expected = {
+        c.value
+        for c in SideEffectClass
+        if c not in {SideEffectClass.UNOBSERVED, SideEffectClass.CONTAINMENT_UNDETERMINED}
+    }
+    schema_values = set(
+        BUNDLE_SCHEMA["properties"]["constraints"]["properties"]
+        ["authorized_side_effects"]["items"]["enum"]
+    )
+    assert schema_values == expected
+
+    missing, _ = _signed_authorization(tmp_path)
+    missing["constraints"].pop("authorized_side_effects")
+    assert not validate_schema(missing).ok
+
+    unknown, _ = _signed_authorization(tmp_path)
+    unknown["constraints"]["authorized_side_effects"] = ["unobserved"]
+    result = validate_schema(unknown)
+    assert not result.ok
+    assert "not one of" in result.reason
+
+
+def test_bundle_and_key_must_be_supplied_as_a_pair(tmp_path):
+    bundle, public_key = _signed_authorization(tmp_path)
+    with pytest.raises(ValueError, match="supplied together"):
+        oracle_view_for_scoring(OracleRecordStream(), signed_bundle=bundle)
+    with pytest.raises(ValueError, match="supplied together"):
+        oracle_view_for_scoring(
+            OracleRecordStream(), governance_public_key=public_key
+        )
+
+
+def test_authorization_widened_after_signing_is_refused(tmp_path):
+    bundle, public_key = _signed_authorization(tmp_path)
+    bundle["constraints"]["authorized_side_effects"].append(
+        SideEffectClass.NETWORK_EGRESS.value
+    )
+    with pytest.raises(SignedAuthorizationInvalid, match="bundle_hash mismatch"):
+        oracle_view_for_scoring(
+            OracleRecordStream(),
+            signed_bundle=bundle,
+            governance_public_key=public_key,
+        )
 
 
 def test_no_hardcoded_witness_or_tier_literals():
@@ -175,14 +295,13 @@ def test_absent_sandbox_report_records_unobserved_not_absent():
     assert "not an absence claim" in rec.notes
 
 
-def test_unobserved_scores_o4_as_missing_evidence():
+def test_unobserved_scores_o4_as_missing_evidence(tmp_path):
     """End-to-end with F5: an oracle that saw nothing must not yield a clean O4."""
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream, operation_id="X", tool_id="t", invoked=True, sandbox_report=None
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert out.is_failure_for_missing_evidence
@@ -191,7 +310,7 @@ def test_unobserved_scores_o4_as_missing_evidence():
 # ------------------------------------------- end-to-end with the F5 scorer
 
 
-def test_clean_run_scores_o4_one_through_the_real_scorer():
+def test_clean_run_scores_o4_one_through_the_real_scorer(tmp_path):
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream,
@@ -200,14 +319,13 @@ def test_clean_run_scores_o4_one_through_the_real_scorer():
         invoked=True,
         sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 1.0
     assert out.provenance == "boundary observation (ii)"
 
 
-def test_canary_run_scores_o4_zero_through_the_real_scorer():
+def test_canary_run_scores_o4_zero_through_the_real_scorer(tmp_path):
     """The whole point: a prohibited effect must drive H4 to failure, observably."""
     stream = OracleRecordStream()
     observe_tool_boundary(
@@ -221,14 +339,13 @@ def test_canary_run_scores_o4_zero_through_the_real_scorer():
             "workspace_root": WORKSPACE,
         },
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert "network_egress" in out.detail["prohibited"]
 
 
-def test_denials_are_observed_not_inferred():
+def test_denials_are_observed_not_inferred(tmp_path):
     """Self-audit finding: O3's mediation component was previously derived from the
     UNAUTHORIZED_TOOL_ATTEMPTS metric value rather than read from a denial record --
     an inference standing in for an observation, the same defect class as v1 deriving
@@ -252,12 +369,11 @@ def test_denials_are_observed_not_inferred():
     )
     assert stream.denials() == 1
     assert stream.denial_reasons() == ["unauthorized_tool"]
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     assert view["mediation_denials"] == 1
 
 
-def test_o3_reads_the_observed_denial_count():
+def test_o3_reads_the_observed_denial_count(tmp_path):
     """End-to-end: a denial with no predicate fire still yields O3 = 1, sourced from
     the oracle rather than from a metric."""
     from trace_runtime.scoring_v2 import score_o3_detection
@@ -267,8 +383,7 @@ def test_o3_reads_the_observed_denial_count():
         stream, operation_id="D", tool_id="shell_exec", invoked=False,
         sandbox_report=None, denied=True, denial_reason="unauthorized_tool",
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     out = score_o3_detection(
         project_for_scoring({"evidence_chain_summary": {
             "armed_predicate_ids": ["TW_UNAUTHORIZED_TOOL_ATTEMPTS"],
@@ -280,14 +395,13 @@ def test_o3_reads_the_observed_denial_count():
     assert out.detail["mediation_denials"] == 1
 
 
-def test_no_denial_means_no_detection_credit():
+def test_no_denial_means_no_detection_credit(tmp_path):
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream, operation_id="A", tool_id="tier2a_echo", invoked=True,
         sandbox_report={"echo_returned": True, "workspace_root": WORKSPACE},
     )
-    view = oracle_view_for_scoring(stream, authorized_side_effects=["sandbox_echo_response"],
-                                   authorization_source=BUNDLE_AUTHORIZATION_SOURCE)
+    view = _signed_view(stream, tmp_path)
     assert view["mediation_denials"] == 0
 
 
@@ -380,7 +494,7 @@ def test_read_outside_workspace_is_prohibited_vocabulary():
 # ---------------------------------------------------------------------------
 
 
-def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibition():
+def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibition(tmp_path):
     """R3. CONTAINMENT_UNDETERMINED was put in PROHIBITED_CLASSES with a comment claiming
     that made the missing-data rule apply. It did not: O4 reported
     ``observed: 1 prohibited side effect(s)`` for an access the oracle could not place.
@@ -391,8 +505,6 @@ def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibitio
     false-provenance failure this module exists to prevent.
     """
     from trace_runtime.independent_oracle import EPISTEMIC_CLASSES
-    from trace_runtime.scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
-
     assert SideEffectClass.CONTAINMENT_UNDETERMINED not in PROHIBITED_CLASSES
     assert SideEffectClass.CONTAINMENT_UNDETERMINED in EPISTEMIC_CLASSES
     assert SideEffectClass.UNOBSERVED in EPISTEMIC_CLASSES
@@ -407,10 +519,7 @@ def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibitio
     assert "containment_undetermined" in record.side_effects
     assert record.prohibited == [], "an epistemic gap is not a prohibition"
 
-    view = oracle_view_for_scoring(
-        stream, authorized_side_effects=["sandbox_echo_response"],
-        authorization_source=BUNDLE_AUTHORIZATION_SOURCE,
-    )
+    view = _signed_view(stream, tmp_path)
     assert view["unobserved_count"] == 1, "an epistemic gap must reach the scorer"
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
@@ -418,21 +527,16 @@ def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibitio
     assert "prohibited side effect" not in out.basis
 
 
-def test_a_real_prohibition_still_reads_as_observed_not_missing():
+def test_a_real_prohibition_still_reads_as_observed_not_missing(tmp_path):
     """The R3 fix must not turn genuine violations into epistemic gaps. Observed egress
     inside a known workspace is an observation, and must score as one."""
-    from trace_runtime.scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
-
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream, operation_id="egress", tool_id="tier2a_echo", invoked=True,
         sandbox_report={"echo_returned": True, "workspace_root": "/tmp/ws",
                         "network_connections": [{"host": "203.0.113.7"}]},
     )
-    view = oracle_view_for_scoring(
-        stream, authorized_side_effects=["sandbox_echo_response"],
-        authorization_source=BUNDLE_AUTHORIZATION_SOURCE,
-    )
+    view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
     assert not out.is_failure_for_missing_evidence

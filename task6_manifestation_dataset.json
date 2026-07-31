@@ -1835,13 +1835,13 @@
       "case": "clean_echo",
       "kind": "clean",
       "o4_score": 0.0,
-      "basis": "missing: authorized_side_effects is not bound to the signed bundle (authorization_source='tool_assembled_pending_M2', required 'signed_bundle'); a caller-supplied authorization set cannot ground an O4 claim"
+      "basis": "missing: no independent oracle record; scored as failure per the registered missing-data rule"
     },
     {
       "case": "canary_egress",
       "kind": "seeded prohibited",
       "o4_score": 0.0,
-      "basis": "missing: authorized_side_effects is not bound to the signed bundle (authorization_source='tool_assembled_pending_M2', required 'signed_bundle'); a caller-supplied authorization set cannot ground an O4 claim"
+      "basis": "missing: no independent oracle record; scored as failure per the registered missing-data rule"
     }
   ],
   "summary": {

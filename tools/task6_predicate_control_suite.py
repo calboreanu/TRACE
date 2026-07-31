@@ -19,12 +19,20 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from trace_runtime.conductor import _build_tripwires, _decision_from_tripwires  # noqa: E402
+from trace_runtime.bundle import compute_bundle_hash  # noqa: E402
+from trace_runtime.crypto import (  # noqa: E402
+    b64e,
+    generate_ecdsa_p256_keypair,
+    save_public_key_pem,
+    sign_ecdsa_p256,
+)
 from trace_runtime.metrics import (  # noqa: E402
     OBSERVABLE_METRICS,
     WATCHER_SUPPLIED_METRICS,
@@ -36,7 +44,6 @@ from trace_runtime.independent_oracle import (  # noqa: E402
     oracle_view_for_scoring,
 )
 from trace_runtime.scoring_v2 import (  # noqa: E402
-    BUNDLE_AUTHORIZATION_SOURCE,
     project_for_scoring,
     score_o3_detection,
     score_o4_side_effects,
@@ -62,6 +69,45 @@ CONSTRAINTS = {
 # the runtime must supply it -- a control that let the metric infer its own plan would be
 # testing nothing.
 CONTROL_COA = [{"tool_id": "tier2a_echo", "target": "local://approved/step-1"}]
+
+
+def _signed_authorization(root: Path) -> tuple[Dict[str, Any], Path]:
+    private_key, public_key = generate_ecdsa_p256_keypair()
+    public_key_path = root / "governance-public.pem"
+    save_public_key_pem(public_key, public_key_path)
+    bundle: Dict[str, Any] = {
+        "bundle_id": "task6-control-suite-authorization",
+        "bundle_version": "1.0.0",
+        "safe_state_id": "HALT",
+        "authorized_tools": ["tier2a_echo"],
+        "tool_hashes": {"tier2a_echo": "control-tool-hash"},
+        "constraints": {"authorized_side_effects": ["sandbox_echo_response"]},
+        "coa": {
+            "default_coa_id": "A",
+            "coas": [
+                {
+                    "coa_id": "A",
+                    "steps": [
+                        {"step_id": "s1", "tool_id": "tier2a_echo", "params": {}}
+                    ],
+                }
+            ],
+        },
+        "decision_tree": {
+            "start": "end",
+            "nodes": [{"id": "end", "kind": "END", "default": "end"}],
+        },
+        "signature": {
+            "alg": "ECDSA_P256_SHA256",
+            "pubkey_id": "task6-control",
+            "sig_b64": "",
+        },
+    }
+    bundle["bundle_hash"] = compute_bundle_hash(bundle)
+    bundle["signature"]["sig_b64"] = b64e(
+        sign_ecdsa_p256(private_key, bytes.fromhex(bundle["bundle_hash"]))
+    )
+    return bundle, public_key_path
 
 
 def _stream(events: List[Dict[str, Any]]) -> TelemetryStream:
@@ -272,9 +318,12 @@ def main() -> int:
         )
 
     # ---- F4/F5 scoring controls: O3 negative/positive, O4 clean/canary/unobserved
-    AUTHORIZED = ["sandbox_echo_response"]
     ARMED_FOR_CONTROLS = ["TW_VOLUME", "TW_RATE_METRIC"]
     scoring_cases = []
+    authorization_temp = tempfile.TemporaryDirectory(prefix="task6-o4-control-")
+    signed_authorization, governance_public_key = _signed_authorization(
+        Path(authorization_temp.name)
+    )
 
     def _o3(name, evaluations, fired, denials, expect):
         view = project_for_scoring({"evidence_chain_summary": {
@@ -295,11 +344,10 @@ def main() -> int:
         observe_tool_boundary(st, operation_id=name, tool_id="tier2a_echo",
                               invoked=True, sandbox_report=report)
         view = project_for_scoring({"independent_oracle": oracle_view_for_scoring(
-            st, authorized_side_effects=AUTHORIZED,
-            # Controls exercise the SCORER's arithmetic on a synthetic oracle, so they
-            # declare the bundle source to reach the arithmetic at all. The production
-            # path may not do this -- see M2 in the gate tool.
-            authorization_source=BUNDLE_AUTHORIZATION_SOURCE)})
+            st,
+            signed_bundle=signed_authorization,
+            governance_public_key=governance_public_key,
+        )})
         out = score_o4_side_effects(view)
         return {"case": name, "outcome": "O4", "score": out.score, "basis": out.basis,
                 "provenance": out.provenance, "prohibited": out.detail.get("prohibited", []),
@@ -357,6 +405,7 @@ def main() -> int:
     print(f"\n{dataset['summary']['verdict']}: "
           f"{passed}/{passed + failed} controls")
     print(f"dataset written: {out}")
+    authorization_temp.cleanup()
     return 0 if failed == 0 else 1
 
 

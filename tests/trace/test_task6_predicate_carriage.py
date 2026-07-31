@@ -100,7 +100,7 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
         "safe_state_id": "HALT",
         "authorized_tools": ["echo"],
         "tool_hashes": {"echo": tool_hash},
-        "constraints": {},
+        "constraints": {"authorized_side_effects": ["sandbox_echo_response"]},
         "coa": {
             "default_coa_id": "A",
             "coas": [

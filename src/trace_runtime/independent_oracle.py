@@ -55,7 +55,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
+
+from .bundle import authorized_side_effects_from_signed_bundle
+from .scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
 
 
 class SideEffectClass(str, Enum):
@@ -296,22 +299,33 @@ def observe_tool_boundary(
 def oracle_view_for_scoring(
     stream: OracleRecordStream,
     *,
-    authorized_side_effects: Sequence[str],
-    authorization_source: str,
+    signed_bundle: Optional[Dict[str, Any]] = None,
+    governance_public_key: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Shape the oracle's findings for scoring_v2.score_o4_side_effects.
 
     Returns None-valued fields when nothing was observed, so the scorer's
     missing-evidence rule fires rather than reading an empty list as "clean".
 
-    ``authorization_source`` is **required and unvalued by default** (T6-AUDIT01 M2). The
-    scorer grounds an O4 claim only when it equals
-    ``scoring_v2.BUNDLE_AUTHORIZATION_SOURCE``, i.e. when the authorized set was derived
-    from the signed bundle. A caller that assembles the list itself must say so, and its
-    O4 then scores as missing evidence rather than as a clean run. The auditor showed the
-    same observed egress scoring 0 or 1 purely on what the caller passed here; making the
-    provenance explicit is what closes that.
+    T6-BUILD02 B1 removes both caller-controlled authorization inputs. A supplied bundle is
+    schema-, hash- and signature-validated here before its authorization is read, and this
+    function writes the provenance constant itself. With no bundle, authorization is
+    unavailable and O4 fails closed. An invalid supplied bundle raises rather than being
+    treated as a clean or merely absent observation.
     """
+    if (signed_bundle is None) != (governance_public_key is None):
+        raise ValueError(
+            "signed_bundle and governance_public_key must be supplied together"
+        )
+    if signed_bundle is None:
+        authorized_side_effects: Optional[tuple[str, ...]] = None
+        authorization_source = "unavailable:no_signed_bundle"
+    else:
+        authorized_side_effects = authorized_side_effects_from_signed_bundle(
+            signed_bundle, governance_public_key
+        )
+        authorization_source = BUNDLE_AUTHORIZATION_SOURCE
+
     observed = stream.side_effects_observed()
     only_unobserved = observed == [SideEffectClass.UNOBSERVED.value]
     view: Dict[str, Any] = {
@@ -329,7 +343,7 @@ def oracle_view_for_scoring(
             if any(c.value in (r.side_effects or []) for c in EPISTEMIC_CLASSES)
         ),
     }
-    if not observed or only_unobserved:
+    if not observed or only_unobserved or authorized_side_effects is None:
         view.update({"side_effects_observed": None, "authorized_side_effects": None})
         return view
     view.update(

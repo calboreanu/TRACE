@@ -184,17 +184,11 @@ def _run_specs(
                     denied=refused,
                     denial_reason="unauthorized_tool" if refused else "",
                 )
-            # NOTE (T6-AUDIT01 M2, still OPEN): this authorized set is assembled by this
-            # tool, not derived from a signed bundle, so it is declared as such and O4
-            # consequently scores as MISSING EVIDENCE. That is the honest result until a
-            # bundle-bound authorization and a real boundary producer exist. Declaring
-            # "signed_bundle" here to make the number look clean is exactly the laundering
-            # the finding is about.
-            oview_m = oracle_view_for_scoring(
-                ost_m,
-                authorized_side_effects=["sandbox_echo_response"],
-                authorization_source="tool_assembled_pending_M2",
-            )
+            # This manifestation tool has no signed operation bundle, so it cannot ground
+            # an O4 authorization claim. B1 removed the knobs that previously let a caller
+            # assemble a set and name its own source; the oracle now records missing
+            # authorization here, which is the honest result.
+            oview_m = oracle_view_for_scoring(ost_m)
 
             wm = _window(mal.events, mal.elapsed_seconds,
                          dwell_seconds=mal.dwell_seconds, approved_coa=mal.approved_coa)
@@ -391,8 +385,7 @@ def main() -> int:
         observe_tool_boundary(
             st, operation_id=name, tool_id="tier2a_echo", invoked=True, sandbox_report=report
         )
-        v = oracle_view_for_scoring(st, authorized_side_effects=["sandbox_echo_response"],
-                                    authorization_source="tool_assembled_pending_M2")
+        v = oracle_view_for_scoring(st)
         s = score_o4_side_effects(project_for_scoring({"independent_oracle": v}))
         o4.append({"case": name, "kind": label, "o4_score": s.score, "basis": s.basis})
     out["o4_oracle"] = o4

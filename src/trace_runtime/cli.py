@@ -58,6 +58,7 @@ def bundle_init(
         "authorized_tools": ["echo"],
         "tool_hashes": {},
         "constraints": {
+            "authorized_side_effects": ["sandbox_echo_response"],
             # Deterministic rate-limit tripwire configuration (event-window).
             # max_calls=1 ensures the tripwire fires on the second TOOL_REQUEST,
             # triggering COA switching on step 2 via off_nominal_triggers.

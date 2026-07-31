@@ -35,6 +35,9 @@ def _tool_hash() -> str:
 
 
 def _sign_bundle(bundle: dict, priv_key) -> dict:
+    bundle.setdefault("constraints", {}).setdefault(
+        "authorized_side_effects", ["sandbox_echo_response"]
+    )
     bundle["bundle_hash"] = compute_bundle_hash(bundle)
     sig = sign_ecdsa_p256(priv_key, bytes.fromhex(bundle["bundle_hash"]))
     bundle["signature"]["sig_b64"] = b64e(sig)

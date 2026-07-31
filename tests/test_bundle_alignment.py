@@ -137,7 +137,10 @@ def test_bundle_embedded_mandate_and_lattice_validate_and_bind():
             "safe_state_id": "HALT",
             "authorized_tools": ["echo"],
             "tool_hashes": {"echo": tool_hash},
-            "constraints": {"allowed_targets": ["example.local"]},
+            "constraints": {
+                "allowed_targets": ["example.local"],
+                "authorized_side_effects": ["sandbox_echo_response"],
+            },
             **plan,
             "inputs": {
                 "mandate": {
@@ -193,7 +196,7 @@ def test_bundle_rejects_mandate_anchor_tamper_even_if_bundle_is_resigned():
             "safe_state_id": "HALT",
             "authorized_tools": ["echo"],
             "tool_hashes": {"echo": tool_hash},
-            "constraints": {},
+            "constraints": {"authorized_side_effects": ["sandbox_echo_response"]},
             **plan,
             "inputs": {
                 "mandate": {

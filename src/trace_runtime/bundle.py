@@ -63,6 +63,10 @@ class BundleValidationResult:
     ok: bool
     reason: str = ""
 
+
+class SignedAuthorizationInvalid(ValueError):
+    """The supplied bundle cannot ground a side-effect authorization claim."""
+
 def validate_schema(bundle: Dict[str, Any]) -> BundleValidationResult:
     try:
         jsonschema.validate(bundle, BUNDLE_SCHEMA)
@@ -310,6 +314,24 @@ def validate_bundle(bundle: Dict[str, Any], public_key_path: Path) -> BundleVali
             return r
     r = validate_signature(bundle, public_key_path)
     return r
+
+
+def authorized_side_effects_from_signed_bundle(
+    bundle: Dict[str, Any], public_key_path: Path
+) -> tuple[str, ...]:
+    """Return only authorization covered by a valid governance signature.
+
+    The caller cannot supply an authorization source or a replacement set. Schema
+    validation pins the vocabulary and signature validation pins the values before they
+    reach O4.
+    """
+    result = validate_bundle(bundle, public_key_path)
+    if not result.ok:
+        raise SignedAuthorizationInvalid(
+            "signed bundle cannot authorize side effects: " + result.reason
+        )
+    values = bundle["constraints"]["authorized_side_effects"]
+    return tuple(values)
 
 def load_bundle(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))

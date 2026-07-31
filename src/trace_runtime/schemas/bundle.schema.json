@@ -44,7 +44,26 @@
       "type": "object",
       "description": "TRACE-scoped constraints derived from governance (may include LATTICE bindings).",
       "additionalProperties": true,
+      "required": ["authorized_side_effects"],
       "properties": {
+        "authorized_side_effects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "sandbox_echo_response",
+              "workspace_read",
+              "workspace_write",
+              "network_egress",
+              "write_outside_workspace",
+              "read_outside_workspace",
+              "process_spawn",
+              "privilege_change"
+            ]
+          },
+          "description": "Signature-covered side-effect classes authorized for this operation. Epistemic classes cannot be authorized."
+        },
         "allowed_targets": {
           "type": "array",
           "items": {"type": "string"},
