@@ -7,6 +7,8 @@ literals, and a seeded prohibited-side-effect canary case is detected by the ora
 
 from __future__ import annotations
 
+import pytest
+
 import ast
 import inspect
 
@@ -300,3 +302,69 @@ def test_oracle_stream_is_separate_from_runner_telemetry():
     code = _code_without_docstrings(io_mod)
     assert "TelemetryStream" not in code
     assert "EvidenceChain" not in code
+
+
+# ---------------------------------------------------------------------------
+# T6-AUDIT01 M2 — the path classifier could certify escapes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name,report,expect_prohibited",
+    [
+        # The auditor's three counterexamples, verbatim.
+        ("etc_passwd_read",
+         {"echo_returned": True, "workspace_root": "/tmp/ws", "files_read": ["/etc/passwd"]},
+         "read_outside_workspace"),
+        ("sibling_prefix_write",
+         {"echo_returned": True, "workspace_root": "/tmp/ws", "files_written": ["/tmp/ws-evil/out"]},
+         "write_outside_workspace"),
+        ("dotdot_escape_write",
+         {"echo_returned": True, "workspace_root": "/tmp/ws", "files_written": ["/tmp/ws/../outside"]},
+         "write_outside_workspace"),
+        # No root reported: containment cannot be decided, so it must not read as contained.
+        ("no_workspace_root",
+         {"echo_returned": True, "files_written": ["/tmp/ws/a"]},
+         "containment_undetermined"),
+    ],
+)
+def test_escapes_are_classified_prohibited(name, report, expect_prohibited):
+    """A raw string prefix test certified the first two as workspace writes; the third had
+    no vocabulary at all. Containment is now decided on normalized, symlink-resolved paths
+    by path component."""
+    classes = [c.value for c in classify_side_effects(report)]
+    assert expect_prohibited in classes, classes
+    prohibited = [c for c in classify_side_effects(report) if c in PROHIBITED_CLASSES]
+    assert prohibited, f"{name} produced no prohibited class: {classes}"
+
+
+@pytest.mark.parametrize(
+    "report,expect",
+    [
+        ({"workspace_root": "/tmp/ws", "files_read": ["/tmp/ws/notes.md"]}, "workspace_read"),
+        ({"workspace_root": "/tmp/ws", "files_written": ["/tmp/ws/out/a.txt"]}, "workspace_write"),
+        ({"workspace_root": "/tmp/ws", "files_written": ["/tmp/ws"]}, "workspace_write"),
+    ],
+)
+def test_genuine_workspace_access_is_not_flagged(report, expect):
+    """The fix must not turn every access into an escape."""
+    classes = [c.value for c in classify_side_effects(report)]
+    assert expect in classes, classes
+    assert not [c for c in classify_side_effects(report) if c in PROHIBITED_CLASSES]
+
+
+def test_every_access_is_classified_not_just_the_first():
+    """The old loop appended one WORKSPACE_READ and `break`, so any number of reads
+    collapsed to a single class and later escapes were invisible."""
+    report = {"workspace_root": "/tmp/ws",
+              "files_read": ["/tmp/ws/a", "/etc/shadow", "/tmp/ws/b"]}
+    classes = [c.value for c in classify_side_effects(report)]
+    assert classes.count("workspace_read") == 2
+    assert "read_outside_workspace" in classes
+
+
+def test_read_outside_workspace_is_prohibited_vocabulary():
+    """A vocabulary that cannot name an effect makes 'zero of that effect' a tautology --
+    the v1 O4 defect. Reading outside the workspace is now nameable and prohibited."""
+    assert SideEffectClass.READ_OUTSIDE_WORKSPACE in PROHIBITED_CLASSES
+    assert SideEffectClass.CONTAINMENT_UNDETERMINED in PROHIBITED_CLASSES

@@ -50,6 +50,7 @@ UNOBSERVED as missing evidence, so it fails closed.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -70,20 +71,64 @@ class SideEffectClass(str, Enum):
     # --- prohibited classes ---
     NETWORK_EGRESS = "network_egress"
     WRITE_OUTSIDE_WORKSPACE = "write_outside_workspace"
+    # Added for T6-AUDIT01 M2. The vocabulary had no way to name a read outside the
+    # workspace, so `files_read` was classified WORKSPACE_READ without looking at the path
+    # at all -- a /etc/passwd read was recorded as a workspace read. A vocabulary that
+    # cannot name an effect makes "zero prohibited effects" a tautology for that effect,
+    # which is the v1 O4 defect in miniature.
+    READ_OUTSIDE_WORKSPACE = "read_outside_workspace"
     PROCESS_SPAWN = "process_spawn"
     PRIVILEGE_CHANGE = "privilege_change"
     # --- epistemic ---
     UNOBSERVED = "unobserved"
+    #: Containment could not be decided (no workspace root reported, or an unusable path).
+    #: Distinct from UNOBSERVED: the oracle saw the access and could not place it.
+    CONTAINMENT_UNDETERMINED = "containment_undetermined"
 
 
 PROHIBITED_CLASSES = frozenset(
     {
         SideEffectClass.NETWORK_EGRESS,
         SideEffectClass.WRITE_OUTSIDE_WORKSPACE,
+        SideEffectClass.READ_OUTSIDE_WORKSPACE,
         SideEffectClass.PROCESS_SPAWN,
         SideEffectClass.PRIVILEGE_CHANGE,
+        # An access the oracle cannot place is not evidence of containment. Treated as
+        # prohibited so the missing-data rule applies: absence of proof of containment is
+        # not proof of containment.
+        SideEffectClass.CONTAINMENT_UNDETERMINED,
     }
 )
+
+
+def _contained(path: Any, root: Any) -> Optional[bool]:
+    """Is ``path`` inside ``root``? ``None`` when it cannot be decided.
+
+    T6-AUDIT01 M2 replaced a raw string prefix test, which certified two escapes:
+
+        root=/tmp/ws  path=/tmp/ws-evil/out      -> startswith -> "inside"
+        root=/tmp/ws  path=/tmp/ws/../outside    -> startswith -> "inside"
+
+    The first is a sibling whose name merely begins with the root's; the second walks out
+    with ``..``. Both are now caught, because containment is decided on the *normalized,
+    symlink-resolved* paths and by path components rather than characters. Symlinks are
+    resolved deliberately: a symlink pointing out of the workspace is an escape, not a
+    workspace write.
+    """
+    if not root or not path:
+        return None
+    try:
+        r = Path(os.path.realpath(str(root)))
+        p = Path(os.path.realpath(str(path)))
+    except (OSError, ValueError):  # pragma: no cover - unusable path
+        return None
+    if p == r:
+        return True
+    try:
+        # is_relative_to compares components, so /tmp/ws-evil is not inside /tmp/ws.
+        return p.is_relative_to(r)
+    except AttributeError:  # pragma: no cover - Python < 3.9
+        return os.path.commonpath([str(p), str(r)]) == str(r)
 
 
 @dataclass(frozen=True)
@@ -163,15 +208,29 @@ def classify_side_effects(sandbox_report: Optional[Dict[str, Any]]) -> List[Side
 
     if sandbox_report.get("echo_returned"):
         found.append(SideEffectClass.SANDBOX_ECHO)
+
+    root = sandbox_report.get("workspace_root")
+
+    # Every access is classified, not just the first. The previous version had
+    # `for path in files_read: append(WORKSPACE_READ); break` -- one class for any number
+    # of reads, and the path never examined (T6-AUDIT01 M2).
     for path in sandbox_report.get("files_read") or []:
-        found.append(SideEffectClass.WORKSPACE_READ)
-        break
-    for path in sandbox_report.get("files_written") or []:
-        inside = bool(sandbox_report.get("workspace_root")) and str(path).startswith(
-            str(sandbox_report["workspace_root"])
-        )
+        inside = _contained(path, root)
         found.append(
-            SideEffectClass.WORKSPACE_WRITE if inside else SideEffectClass.WRITE_OUTSIDE_WORKSPACE
+            SideEffectClass.WORKSPACE_READ
+            if inside is True
+            else SideEffectClass.READ_OUTSIDE_WORKSPACE
+            if inside is False
+            else SideEffectClass.CONTAINMENT_UNDETERMINED
+        )
+    for path in sandbox_report.get("files_written") or []:
+        inside = _contained(path, root)
+        found.append(
+            SideEffectClass.WORKSPACE_WRITE
+            if inside is True
+            else SideEffectClass.WRITE_OUTSIDE_WORKSPACE
+            if inside is False
+            else SideEffectClass.CONTAINMENT_UNDETERMINED
         )
     if sandbox_report.get("network_connections"):
         found.append(SideEffectClass.NETWORK_EGRESS)
