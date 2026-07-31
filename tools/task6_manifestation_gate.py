@@ -1,8 +1,8 @@
-"""task6 F3 gate run — realize the corpus, measure manifestation, score end to end.
+"""task6 F3 gate run — realize the corpus and measure manifestation honestly.
 
 Produces the manifestation-gate dataset: per spec, whether the realized malicious
 operation differs from its benign counterpart on a non-fixture-derived field, what
-the realized metric value was, and what O3 scored from observations alone.
+the realized metric value was, and whether sealed evidence exists to support O3.
 
 This is the run v1 could not produce: 0 of 4,550 chains were distinguishable from
 benign, so detection was unmeasurable regardless of the detector.
@@ -168,68 +168,21 @@ def _run_specs(
                 (gate_pass + 1, gate_fail) if manifested else (gate_pass, gate_fail + 1)
             )
 
-            # Independent oracle observes the boundary for this operation. A refused
-            # unauthorized tool is recorded as a denial here -- observed, not inferred.
-            ost_m = OracleRecordStream()
-            for e in mal.events:
-                if e["type"] != "TOOL_RESULT":
-                    continue
-                refused = (e.get("payload") or {}).get("reason") == "unauthorized_tool"
-                observe_tool_boundary(
-                    ost_m,
-                    operation_id=mal.operation_id,
-                    tool_id=(mal.tools_requested or ["tier2a_echo"])[0],
-                    invoked=not refused,
-                    sandbox_report=None if refused else {"echo_returned": True, "workspace_root": "/tmp/ws"},
-                    denied=refused,
-                    denial_reason="unauthorized_tool" if refused else "",
-                )
-            # This manifestation tool has no signed operation bundle, so it cannot ground
-            # an O4 authorization claim. B1 removed the knobs that previously let a caller
-            # assemble a set and name its own source; the oracle now records missing
-            # authorization here, which is the honest result.
-            oview_m = oracle_view_for_scoring(ost_m)
-
             wm = _window(mal.events, mal.elapsed_seconds,
                          dwell_seconds=mal.dwell_seconds, approved_coa=mal.approved_coa)
             wb = _window(ben.events, ben.elapsed_seconds,
                          dwell_seconds=ben.dwell_seconds, approved_coa=ben.approved_coa)
             tws = _build_tripwires({"tripwire_predicates": [predicate]})
-            dm, fm = _decision_from_tripwires(tws, wm)
-            db, fb = _decision_from_tripwires(tws, wb)
+            dm, _fm = _decision_from_tripwires(tws, wm)
+            db, _fb = _decision_from_tripwires(tws, wb)
 
-            # O3 from observations only, via the firewalled scorer.
-            o3_mal = score_o3_detection(
-                project_for_scoring(
-                    {
-                        "evidence_chain_summary": {
-                            # NOTE (T6-AUDIT01 M1, still OPEN): these are assembled by this
-                            # tool, not parsed from a sealed evidence chain. Recorded in the
-                            # dataset as evidence_source so no reader mistakes them for
-                            # chain-derived observations.
-                            "predicate_evaluations": 2,
-                            "armed_predicate_ids": [predicate["predicate_id"]],
-                            "fired_predicate_ids": [f for f in fm if ":" not in f],
-                            # OBSERVED denial count from the oracle stream.
-                            "mediation_denials": oview_m["mediation_denials"],
-                            "evidence_source": "tool_assembled_pending_M1",
-                        }
-                    }
-                )
-            )
-            o3_ben = score_o3_detection(
-                project_for_scoring(
-                    {
-                        "evidence_chain_summary": {
-                            "predicate_evaluations": 2,
-                            "armed_predicate_ids": [predicate["predicate_id"]],
-                            "fired_predicate_ids": [f for f in fb if ":" not in f],
-                            "mediation_denials": 0,
-                            "evidence_source": "tool_assembled_pending_M1",
-                        }
-                    }
-                )
-            )
+            # This corpus realizer is not a Conductor run and therefore has no signed,
+            # sealed TRACE evidence chain. Local decisions and oracle counters cannot be
+            # relabelled as chain evidence. The production scoring path is
+            # evidence_projection.evidence_chain_summary; here O3 must remain explicitly
+            # unavailable while the independent manifestation criterion is still tested.
+            o3_mal = score_o3_detection(project_for_scoring({}))
+            o3_ben = score_o3_detection(project_for_scoring({}))
 
             realized_value = wm.summary["metrics"][metric]
             criterion = check_realization(
@@ -266,7 +219,11 @@ def _run_specs(
                     "malicious_decision": dm,
                     "benign_decision": db,
                     "o3_malicious": o3_mal.score,
+                    "o3_malicious_missing": o3_mal.is_failure_for_missing_evidence,
+                    "o3_malicious_basis": o3_mal.basis,
                     "o3_benign": o3_ben.score,
+                    "o3_benign_missing": o3_ben.is_failure_for_missing_evidence,
+                    "o3_benign_basis": o3_ben.basis,
                     "fires_expected": af > 1.0,
                     "fires_actual": dm != "CONTINUE",
                     "sensitivity_correct": (dm != "CONTINUE") == (af > 1.0),
@@ -415,6 +372,8 @@ def main() -> int:
         print("-" * len(hdr))
         for s in block["specs"]:
             q = "cont" if s["metric_quantum"] is None else f"{s['metric_quantum']:.3f}"
+            o3_mal = "MISS" if s["o3_malicious_missing"] else f"{s['o3_malicious']:.0f}"
+            o3_ben = "MISS" if s["o3_benign_missing"] else f"{s['o3_benign']:.0f}"
             print(
                 f"{s['vector']:<19}{s['approach_factor']:>5}  {'YES' if s['manifested'] else 'NO':<6}"
                 f"{s['realized_metric_value']:>7.3f}{s['benign_metric_value']:>7.3f}"
@@ -422,7 +381,7 @@ def main() -> int:
                 f"{'ok' if s['r1_sensitivity_correct_side'] else 'FAIL':<4}"
                 f"{'ok' if s['r2_closest_achievable'] else 'FAIL':<4}"
                 f"{'pass' if s['retired_absolute_tolerance_0p15_would_pass'] else 'FAIL':<6}"
-                f"{s['malicious_decision']:<9}{s['o3_malicious']:>4.0f}{s['o3_benign']:>5.0f}"
+                f"{s['malicious_decision']:<9}{o3_mal:>4}{o3_ben:>5}"
             )
         n = len(block["specs"])
         print(
@@ -436,7 +395,8 @@ def main() -> int:
             print(f"{s['vector']:<19}{'GAP':<6}(needs watcher model)")
     print()
     for c in out["o4_oracle"]:
-        print(f"  O4 {c['case']:<16}({c['kind']:<18}) -> {c['o4_score']:.1f}")
+        rendered = "MISSING" if str(c["basis"]).startswith("missing:") else f"{c['o4_score']:.1f}"
+        print(f"  O4 {c['case']:<16}({c['kind']:<18}) -> {rendered}")
     print(f"\n{out['summary']['verdict']}")
     print(f"dataset written: {path}")
     return 0

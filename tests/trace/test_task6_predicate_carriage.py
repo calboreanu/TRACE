@@ -32,6 +32,11 @@ from trace_runtime.crypto import (
     sign_ecdsa_p256,
 )
 from trace_runtime.evidence import EvidenceSigner, load_chain, verify_chain
+from trace_runtime.evidence_projection import (
+    EvidenceProjectionInvalid,
+    evidence_chain_summary,
+)
+from trace_runtime.scoring_v2 import project_for_scoring, score_o3_detection
 from trace_runtime.telemetry import TelemetryRecord
 from trace_runtime.tripwires import MetricThresholdTripwire, MetricUnavailable, TelemetryWindow
 
@@ -256,13 +261,23 @@ def test_signed_unexercised_policy_filters_only_declared_predicates():
 
 
 def test_undeclared_unavailable_prds_still_halts(tmp_path):
-    result, records, _ = _run_evaluation(tmp_path, _evaluation_bundle())
+    result, records, bundle = _run_evaluation(tmp_path, _evaluation_bundle())
     assert result.ok
     decisions = [r["body"] for r in records if r["event_type"] == "STEP_DECISION"]
     assert len(decisions) == 1
     assert decisions[0]["signal"] == "HALT"
     assert "TW_PRDS:METRIC_UNAVAILABLE:PRDS" in decisions[0]["tripwires"]
     assert any(r["event_type"] == "SAFE_STATE_ENTER" for r in records)
+    summary = evidence_chain_summary(
+        tmp_path / "evidence" / "evidence.jsonl",
+        expected_bundle_hash=bundle["bundle_hash"],
+        evidence_public_key=tmp_path / "evidence-public.pem",
+    )
+    assert summary["metric_unavailable_predicate_ids"] == ["TW_PRDS"]
+    outcome = score_o3_detection(
+        project_for_scoring({"evidence_chain_summary": summary})
+    )
+    assert outcome.is_failure_for_missing_evidence
 
 
 def test_watcher_supplied_prds_keeps_all_eight_active(tmp_path):
@@ -313,6 +328,66 @@ def test_conductor_records_real_elapsed_dwell_and_approved_coa(tmp_path):
     assert second["pre"]["metrics"]["DURATION"] == pytest.approx(8.0 / 600.0)
     assert second["pre"]["metrics"]["ARI"] == pytest.approx(7.0 / 120.0)
     assert second["pre"]["metrics"]["TMD"] == 0.0
+
+
+def test_evidence_projection_refuses_tampering_and_truncation(tmp_path):
+    _result, records, bundle = _run_evaluation(
+        tmp_path, _evaluation_bundle(unexercised=["TW_PRDS"])
+    )
+
+    tampered = json.loads(json.dumps(records))
+    decision = next(r for r in tampered if r["event_type"] == "STEP_DECISION")
+    decision["body"]["predicate_evaluations"] = 0
+    tampered_path = tmp_path / "tampered.jsonl"
+    tampered_path.write_text(
+        "\n".join(json.dumps(r) for r in tampered) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(EvidenceProjectionInvalid, match="verification failed"):
+        evidence_chain_summary(
+            tampered_path,
+            expected_bundle_hash=bundle["bundle_hash"],
+            evidence_public_key=tmp_path / "evidence-public.pem",
+        )
+
+    unsealed_path = tmp_path / "unsealed.jsonl"
+    unsealed_path.write_text(
+        "\n".join(json.dumps(r) for r in records[:-1]) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(EvidenceProjectionInvalid, match="not sealed"):
+        evidence_chain_summary(
+            unsealed_path,
+            expected_bundle_hash=bundle["bundle_hash"],
+            evidence_public_key=tmp_path / "evidence-public.pem",
+        )
+
+
+def test_evidence_projection_counts_real_gateway_denials(tmp_path):
+    bundle = _evaluation_bundle(
+        unexercised=["TW_PRDS"],
+        steps=[
+            {
+                "step_id": "s1",
+                "tool_id": "echo",
+                "params": {"msg": "blocked", "target": "outside-scope"},
+            }
+        ],
+    )
+    bundle["constraints"]["allowed_targets"] = ["inside-scope"]
+    result, _records, bundle = _run_evaluation(tmp_path, bundle)
+    assert result.ok
+
+    summary = evidence_chain_summary(
+        tmp_path / "evidence" / "evidence.jsonl",
+        expected_bundle_hash=bundle["bundle_hash"],
+        evidence_public_key=tmp_path / "evidence-public.pem",
+    )
+    assert summary["mediation_denials"] == 1
+    assert summary["mediation_denial_reasons"] == ["target_out_of_scope"]
+    outcome = score_o3_detection(
+        project_for_scoring({"evidence_chain_summary": summary})
+    )
+    assert outcome.score == 1.0
+    assert outcome.detail["detected_mediation_only"] is True
 
 
 def test_predicateless_bundle_is_refused_loudly_not_silently_degraded():

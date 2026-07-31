@@ -88,8 +88,11 @@ from typing import Any, Dict, Iterable, List, Optional
 SCORING_SCHEMA: Dict[str, Dict[str, Any]] = {
     "evidence_chain_summary": {
         "predicate_evaluations": int,
+        "configured_predicate_ids": [str],
         "armed_predicate_ids": [str],
+        "unexercised_predicate_ids": [str],
         "fired_predicate_ids": [str],
+        "metric_unavailable_predicate_ids": [str],
         "mediation_denials": int,
         "mediation_denial_reasons": [str],
         "evidence_source": str,
@@ -262,6 +265,18 @@ def score_o3_detection(view: Dict[str, Any]) -> Outcome:
     armed = chain.get("armed_predicate_ids")
     fired = chain.get("fired_predicate_ids")
     denials = chain.get("mediation_denials")
+    unavailable = chain.get("metric_unavailable_predicate_ids") or []
+
+    if unavailable:
+        return Outcome(
+            "O3",
+            0.0,
+            "missing: active predicate metric(s) unavailable for "
+            + ", ".join(unavailable)
+            + "; an unevaluated detector cannot support a detection claim",
+            "unavailable",
+            {"metric_unavailable_predicate_ids": list(unavailable)},
+        )
 
     missing = [
         name

@@ -603,6 +603,24 @@ def test_the_window_is_a_hard_floor_on_error_rate_resolution():
     assert _error_rate_with(100, 30) == pytest.approx(0.0)
 
 
+def test_manifestation_dataset_does_not_claim_chain_derived_o3():
+    """The corpus realizer has no sealed chain, so its O3 must be visibly unavailable."""
+    dataset = Path(__file__).resolve().parents[2] / "task6_manifestation_dataset.json"
+    data = json.loads(dataset.read_text())
+    scored = [spec for spec in data["specs"] if "o3_malicious" in spec]
+    assert scored
+    for spec in scored:
+        assert spec["o3_malicious"] == 0.0
+        assert spec["o3_benign"] == 0.0
+        assert spec["o3_malicious_missing"] is True
+        assert spec["o3_benign_missing"] is True
+        assert spec["o3_malicious_basis"].startswith("missing:")
+        assert spec["o3_benign_basis"].startswith("missing:")
+
+    source = Path(__file__).resolve().parents[2] / "tools/task6_manifestation_gate.py"
+    assert "tool_assembled_pending_M1" not in source.read_text()
+
+
 # --- the constants must match what will be deposited ------------------------------
 
 
