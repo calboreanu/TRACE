@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Mapping, Protocol
 
 from .tripwires import Decision, TelemetryWindow
 
@@ -19,6 +19,14 @@ class Watcher(Protocol):
     def advise(self, w: TelemetryWindow) -> Decision:
         ...
 
+    def metrics(self, w: TelemetryWindow) -> Mapping[str, float]:
+        """Semantic metric observations produced by the watcher.
+
+        Only watcher-owned metric names are consumed by the Conductor. An absent value
+        remains absent and its active predicate fails closed.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class NullWatcher:
@@ -28,3 +36,6 @@ class NullWatcher:
 
     def advise(self, w: TelemetryWindow) -> Decision:
         return "CONTINUE"
+
+    def metrics(self, w: TelemetryWindow) -> Mapping[str, float]:
+        return {}

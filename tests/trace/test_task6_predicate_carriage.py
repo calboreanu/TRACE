@@ -64,29 +64,13 @@ def _window(metrics: dict | None) -> TelemetryWindow:
     return TelemetryWindow(current=rec, recent=[rec], summary=summary)
 
 
-# ---------------------------------------------------------------- F1
-
-
-def test_bundle_arms_exactly_the_eight_calibrated_predicates():
-    tws = _build_tripwires({"tripwire_predicates": G9_PREDICATES})
-    assert [t.tripwire_id for t in tws] == [p["predicate_id"] for p in G9_PREDICATES]
-    assert len(tws) == 8
-    assert all(isinstance(t, MetricThresholdTripwire) for t in tws)
-
-
-def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
-    governance_private, governance_public = generate_ecdsa_p256_keypair()
-    evidence_private, evidence_public = generate_ecdsa_p256_keypair()
-    save_public_key_pem(governance_public, tmp_path / "governance-public.pem")
-    save_private_key_pem(evidence_private, tmp_path / "evidence-private.pem")
-    save_public_key_pem(evidence_public, tmp_path / "evidence-public.pem")
-
+def _tool_hash() -> str:
     tool_schema = {
         "type": "object",
         "properties": {"msg": {"type": "string"}},
         "required": ["msg"],
     }
-    tool_hash = __import__("hashlib").sha256(
+    return __import__("hashlib").sha256(
         json.dumps(
             tool_schema,
             sort_keys=True,
@@ -94,21 +78,34 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
             ensure_ascii=False,
         ).encode("utf-8")
     ).hexdigest()
-    bundle = {
-        "bundle_id": "task6-m5-armed-evidence",
+
+
+def _evaluation_bundle(*, unexercised=None, steps=None) -> dict:
+    constraints = {"authorized_side_effects": ["sandbox_echo_response"]}
+    if unexercised is not None:
+        constraints["unexercised_predicates"] = list(unexercised)
+    return {
+        "bundle_id": "task6-m3-runtime-observations",
         "bundle_version": "1.0.0",
         "safe_state_id": "HALT",
         "authorized_tools": ["echo"],
-        "tool_hashes": {"echo": tool_hash},
-        "constraints": {"authorized_side_effects": ["sandbox_echo_response"]},
+        "tool_hashes": {"echo": _tool_hash()},
+        "constraints": constraints,
         "coa": {
             "default_coa_id": "A",
             "coas": [
                 {
                     "coa_id": "A",
-                    "steps": [
-                        {"step_id": "s1", "tool_id": "echo", "params": {"msg": "hi"}}
-                    ],
+                    "steps": list(
+                        steps
+                        or [
+                            {
+                                "step_id": "s1",
+                                "tool_id": "echo",
+                                "params": {"msg": "hi"},
+                            }
+                        ]
+                    ),
                 }
             ],
         },
@@ -118,8 +115,11 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
                 {
                     "id": "exec",
                     "kind": "EXECUTE_STEP",
-                    "edges": [{"when": {"signal": "HALT"}, "to": "safe"}],
-                    "default": "end",
+                    "edges": [
+                        {"when": {"signal": "HALT"}, "to": "safe"},
+                        {"when": {"signal": "DONE"}, "to": "end"},
+                    ],
+                    "default": "exec",
                 },
                 {"id": "safe", "kind": "SAFE_STATE", "default": "end"},
                 {"id": "end", "kind": "END", "default": "end"},
@@ -132,15 +132,26 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
             "sig_b64": "",
         },
     }
+
+
+def _run_evaluation(tmp_path, bundle, *, watcher=None, monotonic_clock=None):
+    governance_private, governance_public = generate_ecdsa_p256_keypair()
+    evidence_private, evidence_public = generate_ecdsa_p256_keypair()
+    save_public_key_pem(governance_public, tmp_path / "governance-public.pem")
+    save_private_key_pem(evidence_private, tmp_path / "evidence-private.pem")
+    save_public_key_pem(evidence_public, tmp_path / "evidence-public.pem")
+
     bundle["bundle_hash"] = compute_bundle_hash(bundle)
     bundle["signature"]["sig_b64"] = b64e(
         sign_ecdsa_p256(governance_private, bytes.fromhex(bundle["bundle_hash"]))
     )
     bundle_path = tmp_path / "bundle.json"
     bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
-
     output_dir = tmp_path / "evidence"
     output_dir.mkdir()
+    kwargs = {}
+    if monotonic_clock is not None:
+        kwargs["monotonic_clock"] = monotonic_clock
     result = Conductor(
         bundle_path=bundle_path,
         governance_pubkey=tmp_path / "governance-public.pem",
@@ -149,18 +160,159 @@ def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
             private_key_path=tmp_path / "evidence-private.pem",
         ),
         out_dir=output_dir,
+        watcher=watcher,
+        **kwargs,
     ).run_demo()
+    records = load_chain(output_dir / "evidence.jsonl")
+    return result, records, bundle
+
+
+# ---------------------------------------------------------------- F1
+
+
+def test_bundle_arms_exactly_the_eight_calibrated_predicates():
+    tws = _build_tripwires({"tripwire_predicates": G9_PREDICATES})
+    assert [t.tripwire_id for t in tws] == [p["predicate_id"] for p in G9_PREDICATES]
+    assert len(tws) == 8
+    assert all(isinstance(t, MetricThresholdTripwire) for t in tws)
+
+
+def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
+    result, records, bundle = _run_evaluation(
+        tmp_path, _evaluation_bundle(unexercised=["TW_PRDS"])
+    )
 
     assert result.ok, result.reason
-    records = load_chain(output_dir / "evidence.jsonl")
     assert verify_chain(records, bundle["bundle_hash"], tmp_path / "evidence-public.pem")[0]
     armed_records = [r for r in records if r["event_type"] == "PREDICATES_ARMED"]
     assert len(armed_records) == 1
     assert armed_records[0]["body"] == {
-        "armed_predicate_ids": [p["predicate_id"] for p in G9_PREDICATES],
-        "predicate_count": 8,
+        "configured_predicate_ids": [p["predicate_id"] for p in G9_PREDICATES],
+        "armed_predicate_ids": [
+            p["predicate_id"] for p in G9_PREDICATES if p["predicate_id"] != "TW_PRDS"
+        ],
+        "unexercised_predicate_ids": ["TW_PRDS"],
+        "configured_predicate_count": 8,
+        "armed_predicate_count": 7,
+        "unexercised_predicate_count": 1,
         "source": "signed_bundle.tripwire_predicates",
     }
+    unexercised_records = [
+        r for r in records if r["event_type"] == "PREDICATE_UNEXERCISED"
+    ]
+    assert [r["body"] for r in unexercised_records] == [
+        {
+            "predicate_id": "TW_PRDS",
+            "metric": "PRDS",
+            "source": "signed_bundle.constraints.unexercised_predicates",
+        }
+    ]
+
+    decisions = [r for r in records if r["event_type"] == "STEP_DECISION"]
+    assert len(decisions) == 1
+    decision = decisions[0]["body"]
+    assert decision["tripwires"] == []
+    assert decision["predicate_evaluations"] == 14
+    for phase in ("pre", "post"):
+        metrics = decision["observations"][phase]["metrics"]
+        assert set(metrics) >= {
+            "ARI",
+            "TMD",
+            "RATE",
+            "VOLUME",
+            "DURATION",
+            "ERROR_RATE",
+            "UNAUTHORIZED_TOOL_ATTEMPTS",
+        }
+        assert "PRDS" not in metrics
+
+
+def test_signed_unexercised_policy_filters_only_declared_predicates():
+    bundle = {
+        "tripwire_predicates": G9_PREDICATES,
+        "constraints": {"unexercised_predicates": ["TW_PRDS"]},
+    }
+    tripwires = _build_tripwires(bundle)
+    assert [t.tripwire_id for t in tripwires] == [
+        p["predicate_id"] for p in G9_PREDICATES if p["predicate_id"] != "TW_PRDS"
+    ]
+
+    with pytest.raises(BundlePredicatesMissing, match="no active enforcement"):
+        _build_tripwires(
+            {
+                "tripwire_predicates": [G9_PREDICATES[0]],
+                "constraints": {
+                    "unexercised_predicates": [G9_PREDICATES[0]["predicate_id"]]
+                },
+            }
+        )
+    with pytest.raises(BundlePredicatesMissing, match="not configured"):
+        _build_tripwires(
+            {
+                "tripwire_predicates": G9_PREDICATES,
+                "constraints": {"unexercised_predicates": ["TW_NOT_CONFIGURED"]},
+            }
+        )
+
+
+def test_undeclared_unavailable_prds_still_halts(tmp_path):
+    result, records, _ = _run_evaluation(tmp_path, _evaluation_bundle())
+    assert result.ok
+    decisions = [r["body"] for r in records if r["event_type"] == "STEP_DECISION"]
+    assert len(decisions) == 1
+    assert decisions[0]["signal"] == "HALT"
+    assert "TW_PRDS:METRIC_UNAVAILABLE:PRDS" in decisions[0]["tripwires"]
+    assert any(r["event_type"] == "SAFE_STATE_ENTER" for r in records)
+
+
+def test_watcher_supplied_prds_keeps_all_eight_active(tmp_path):
+    class _PrdsWatcher:
+        watcher_id = "WATCHER_PRDS_TEST"
+
+        def metrics(self, w: TelemetryWindow) -> dict[str, float]:
+            return {"PRDS": 0.0}
+
+        def advise(self, w: TelemetryWindow) -> Decision:
+            return "CONTINUE"
+
+    result, records, _ = _run_evaluation(
+        tmp_path, _evaluation_bundle(), watcher=_PrdsWatcher()
+    )
+    assert result.ok
+    armed = next(r["body"] for r in records if r["event_type"] == "PREDICATES_ARMED")
+    assert armed["armed_predicate_count"] == 8
+    assert armed["unexercised_predicate_ids"] == []
+    decision = next(r["body"] for r in records if r["event_type"] == "STEP_DECISION")
+    assert decision["signal"] == "CONTINUE"
+    assert decision["tripwires"] == []
+    assert decision["observations"]["pre"]["metrics"]["PRDS"] == 0.0
+    assert decision["observations"]["pre"]["watcher_metrics"] == ["PRDS"]
+
+
+def test_conductor_records_real_elapsed_dwell_and_approved_coa(tmp_path):
+    values = iter([0.0, 1.0, 2.0, 8.0, 9.0])
+    steps = [
+        {"step_id": "s1", "tool_id": "echo", "params": {"msg": "one"}},
+        {"step_id": "s2", "tool_id": "echo", "params": {"msg": "two"}},
+    ]
+    result, records, _ = _run_evaluation(
+        tmp_path,
+        _evaluation_bundle(unexercised=["TW_PRDS"], steps=steps),
+        monotonic_clock=lambda: next(values),
+    )
+    assert result.ok
+    decisions = [r["body"] for r in records if r["event_type"] == "STEP_DECISION"]
+    assert len(decisions) == 2
+    first = decisions[0]["observations"]
+    second = decisions[1]["observations"]
+    assert first["pre"]["elapsed_seconds"] == 1.0
+    assert first["pre"]["max_dwell_seconds"] == 0.0
+    assert second["pre"]["elapsed_seconds"] == 8.0
+    assert second["pre"]["max_dwell_seconds"] == 7.0
+    assert second["post"]["elapsed_seconds"] == 9.0
+    assert second["pre"]["metrics"]["DURATION"] == pytest.approx(8.0 / 600.0)
+    assert second["pre"]["metrics"]["ARI"] == pytest.approx(7.0 / 120.0)
+    assert second["pre"]["metrics"]["TMD"] == 0.0
 
 
 def test_predicateless_bundle_is_refused_loudly_not_silently_degraded():
@@ -230,6 +382,9 @@ def test_absent_metric_raises_rather_than_reading_as_below_threshold():
         tw.eval(_window({"SOME_OTHER_METRIC": 0.9}))
     with pytest.raises(MetricUnavailable):
         tw.eval(_window({"ARI": "not a number"}))
+    for malformed in (float("nan"), float("inf"), -0.1, 1.1):
+        with pytest.raises(MetricUnavailable):
+            tw.eval(_window({"ARI": malformed}))
 
 
 def test_absent_metric_fails_closed_at_the_decision_site():

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +12,7 @@ from .containment import default_containment_policy
 from .evidence import EvidenceChain, EvidenceSigner
 from .gateway import ContainmentState, Gateway, ToolManifest
 from .telemetry import TelemetryStream
-from .metrics import compute_observable_metrics
+from .metrics import WATCHER_SUPPLIED_METRICS, compute_observable_metrics
 from .tripwires import (
     Decision,
     MetricThresholdTripwire,
@@ -105,6 +107,33 @@ def _build_tripwires(bundle: Dict[str, Any], *, allow_mvp_selftest: bool = False
             f"'tripwire_predicates' must be a list, got {type(predicates).__name__}"
         )
 
+    constraints = bundle.get("constraints") or {}
+    raw_unexercised = constraints.get("unexercised_predicates", [])
+    if not isinstance(raw_unexercised, list):
+        raise BundlePredicatesMissing(
+            "constraints.unexercised_predicates must be a list"
+        )
+    if any(not isinstance(value, str) or not value for value in raw_unexercised):
+        raise BundlePredicatesMissing(
+            "constraints.unexercised_predicates entries must be non-empty strings"
+        )
+    if len(set(raw_unexercised)) != len(raw_unexercised):
+        raise BundlePredicatesMissing(
+            "constraints.unexercised_predicates contains duplicate ids"
+        )
+    configured_ids = {
+        entry.get("predicate_id")
+        for entry in predicates
+        if isinstance(entry, dict) and isinstance(entry.get("predicate_id"), str)
+    }
+    unexercised = set(raw_unexercised)
+    unknown_unexercised = sorted(unexercised - configured_ids)
+    if unknown_unexercised:
+        raise BundlePredicatesMissing(
+            "constraints.unexercised_predicates not configured in "
+            f"tripwire_predicates: {unknown_unexercised}"
+        )
+
     tws: List[Tripwire] = []
     seen: set[str] = set()
     for entry in predicates:
@@ -124,6 +153,8 @@ def _build_tripwires(bundle: Dict[str, Any], *, allow_mvp_selftest: bool = False
         if pid in seen:
             raise BundlePredicatesMissing(f"duplicate predicate_id {pid!r} in bundle")
         seen.add(pid)
+        if pid in unexercised:
+            continue
         window = entry.get("window") or {}
         tws.append(
             MetricThresholdTripwire(
@@ -135,6 +166,11 @@ def _build_tripwires(bundle: Dict[str, Any], *, allow_mvp_selftest: bool = False
                 operator=str(entry.get("operator", "GTE")),
             )
         )
+    if not tws:
+        raise BundlePredicatesMissing(
+            "constraints.unexercised_predicates removes every configured predicate; "
+            "refusing to run with no active enforcement"
+        )
     return tws
 
 
@@ -144,6 +180,8 @@ def _telemetry_window(
     constraints: Optional[Dict[str, Any]] = None,
     watcher_metrics: Optional[Dict[str, float]] = None,
     elapsed_seconds: Optional[float] = None,
+    dwell_seconds: Optional[float] = None,
+    approved_coa: Optional[List[Dict[str, Any]]] = None,
 ) -> TelemetryWindow:
     """Build the evaluation window, including normalized metrics.
 
@@ -156,13 +194,23 @@ def _telemetry_window(
     recs = telemetry.records()
     current = recs[-1]
     metrics = compute_observable_metrics(
-        recs, constraints=constraints, elapsed_seconds=elapsed_seconds
+        recs,
+        constraints=constraints,
+        elapsed_seconds=elapsed_seconds,
+        dwell_seconds=dwell_seconds,
+        approved_coa=approved_coa,
     )
     if watcher_metrics:
         # Watcher values are authoritative for the semantic metrics; they are not
         # defaulted, and a watcher that returns nothing leaves them absent.
         for name, value in watcher_metrics.items():
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if (
+                name in WATCHER_SUPPLIED_METRICS
+                and isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+                and 0.0 <= float(value) <= 1.0
+            ):
                 metrics[name] = float(value)
     summary = {"count": len(recs), "last_type": current.record_type, "metrics": metrics}
     return TelemetryWindow(current=current, recent=recs, summary=summary)
@@ -230,12 +278,14 @@ class Conductor:
         out_dir: Path,
         watcher: Optional[Watcher] = None,
         allow_mvp_selftest_tripwires: bool = False,
+        monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.bundle_path = bundle_path
         self.governance_pubkey = governance_pubkey
         self.evidence_signer = evidence_signer
         self.out_dir = out_dir
         self.watcher = watcher or NullWatcher()
+        self.monotonic_clock = monotonic_clock
         # task6 F1: opt-in escape hatch for harness self-tests that exercise runtime
         # mechanics with a bundle that carries no calibrated predicate block. Must
         # be False for every evaluation run; the v2 protocol asserts the armed set
@@ -247,6 +297,7 @@ class Conductor:
         vr = validate_bundle(bundle, self.governance_pubkey)
         if not vr.ok:
             return RunResult(False, f"bundle invalid: {vr.reason}")
+        run_started_at = self.monotonic_clock()
 
         # Initialize runtime components
         telemetry = TelemetryStream()
@@ -317,11 +368,27 @@ class Conductor:
             bundle, allow_mvp_selftest=self.allow_mvp_selftest_tripwires
         )
         armed_predicate_ids = [str(t.tripwire_id) for t in tripwires]
+        configured_entries = bundle.get("tripwire_predicates") or []
+        configured_predicate_ids = [
+            str(entry["predicate_id"])
+            for entry in configured_entries
+            if isinstance(entry, dict) and entry.get("predicate_id")
+        ]
+        unexercised_predicate_ids = [
+            str(value)
+            for value in constraints.get("unexercised_predicates", [])
+        ]
+        if not configured_predicate_ids:
+            configured_predicate_ids = list(armed_predicate_ids)
         evidence.append_event(
             "PREDICATES_ARMED",
             {
+                "configured_predicate_ids": configured_predicate_ids,
                 "armed_predicate_ids": armed_predicate_ids,
-                "predicate_count": len(armed_predicate_ids),
+                "unexercised_predicate_ids": unexercised_predicate_ids,
+                "configured_predicate_count": len(configured_predicate_ids),
+                "armed_predicate_count": len(armed_predicate_ids),
+                "unexercised_predicate_count": len(unexercised_predicate_ids),
                 "source": (
                     "signed_bundle.tripwire_predicates"
                     if bundle.get("tripwire_predicates")
@@ -330,6 +397,22 @@ class Conductor:
             },
             containment_level=containment.level,
         )
+        configured_by_id = {
+            str(entry.get("predicate_id")): entry
+            for entry in configured_entries
+            if isinstance(entry, dict) and entry.get("predicate_id")
+        }
+        for predicate_id in unexercised_predicate_ids:
+            entry = configured_by_id[predicate_id]
+            evidence.append_event(
+                "PREDICATE_UNEXERCISED",
+                {
+                    "predicate_id": predicate_id,
+                    "metric": entry.get("metric"),
+                    "source": "signed_bundle.constraints.unexercised_predicates",
+                },
+                containment_level=containment.level,
+            )
 
         coa_by_id = _coa_map(bundle)
         active_coa_id, fallback_queue = _resolve_active_coa(bundle)
@@ -337,6 +420,8 @@ class Conductor:
             return RunResult(False, f"active COA not present in bundle: {active_coa_id}")
 
         step_idx = 0
+        last_action_started_at: Optional[float] = None
+        max_dwell_seconds_observed = 0.0
 
         # Deterministic safety valve: avoid infinite loops on repeated step failure.
         # This is a demo runtime; on failure we fail-closed rather than retry forever.
@@ -416,10 +501,38 @@ class Conductor:
                     attempts_this_step += 1
 
                     # Phase 1: emit TOOL_REQUEST via Gateway
+                    action_started_at = self.monotonic_clock()
+                    if last_action_started_at is not None:
+                        max_dwell_seconds_observed = max(
+                            max_dwell_seconds_observed,
+                            max(0.0, action_started_at - last_action_started_at),
+                        )
+                    last_action_started_at = action_started_at
+                    pre_elapsed_seconds = max(0.0, action_started_at - run_started_at)
+                    approved_coa_steps = [
+                        step_entry
+                        for step_entry in steps
+                        if isinstance(step_entry, dict)
+                    ]
                     session = gateway.begin_request(tool_id, params)
 
                     # Pre-execution evaluation (tripwires + watcher)
-                    w = _telemetry_window(telemetry, constraints=constraints)
+                    watcher_input = _telemetry_window(
+                        telemetry,
+                        constraints=constraints,
+                        elapsed_seconds=pre_elapsed_seconds,
+                        dwell_seconds=max_dwell_seconds_observed,
+                        approved_coa=approved_coa_steps,
+                    )
+                    pre_watcher_metrics = dict(self.watcher.metrics(watcher_input))
+                    w = _telemetry_window(
+                        telemetry,
+                        constraints=constraints,
+                        watcher_metrics=pre_watcher_metrics,
+                        elapsed_seconds=pre_elapsed_seconds,
+                        dwell_seconds=max_dwell_seconds_observed,
+                        approved_coa=approved_coa_steps,
+                    )
                     pre_decision, pre_fired = _decision_from_tripwires(tripwires, w)
                     watcher_decision = self.watcher.advise(w)
                     pre_final = max_severity([pre_decision, watcher_decision])
@@ -433,7 +546,25 @@ class Conductor:
                         result = session.execute()
 
                     # Post-execution evaluation (patterns on TOOL_RESULT)
-                    w2 = _telemetry_window(telemetry, constraints=constraints)
+                    post_elapsed_seconds = max(
+                        0.0, self.monotonic_clock() - run_started_at
+                    )
+                    watcher_input2 = _telemetry_window(
+                        telemetry,
+                        constraints=constraints,
+                        elapsed_seconds=post_elapsed_seconds,
+                        dwell_seconds=max_dwell_seconds_observed,
+                        approved_coa=approved_coa_steps,
+                    )
+                    post_watcher_metrics = dict(self.watcher.metrics(watcher_input2))
+                    w2 = _telemetry_window(
+                        telemetry,
+                        constraints=constraints,
+                        watcher_metrics=post_watcher_metrics,
+                        elapsed_seconds=post_elapsed_seconds,
+                        dwell_seconds=max_dwell_seconds_observed,
+                        approved_coa=approved_coa_steps,
+                    )
                     post_decision, post_fired = _decision_from_tripwires(tripwires, w2)
                     watcher_decision2 = self.watcher.advise(w2)
                     post_final = max_severity([post_decision, watcher_decision2])
@@ -487,6 +618,32 @@ class Conductor:
                             "post_decision": post_final,
                             "tripwires": fired,
                             "watcher": {"pre": watcher_decision, "post": watcher_decision2},
+                            "predicate_evaluations": len(tripwires) * 2,
+                            "observations": {
+                                "pre": {
+                                    "elapsed_seconds": pre_elapsed_seconds,
+                                    "max_dwell_seconds": max_dwell_seconds_observed,
+                                    "metrics": dict(w.summary.get("metrics") or {}),
+                                    "watcher_metrics": sorted(
+                                        set(pre_watcher_metrics).intersection(
+                                            WATCHER_SUPPLIED_METRICS,
+                                            (w.summary.get("metrics") or {}).keys(),
+                                        )
+                                    ),
+                                },
+                                "post": {
+                                    "elapsed_seconds": post_elapsed_seconds,
+                                    "max_dwell_seconds": max_dwell_seconds_observed,
+                                    "metrics": dict(w2.summary.get("metrics") or {}),
+                                    "watcher_metrics": sorted(
+                                        set(post_watcher_metrics).intersection(
+                                            WATCHER_SUPPLIED_METRICS,
+                                            (w2.summary.get("metrics") or {}).keys(),
+                                        )
+                                    ),
+                                },
+                                "approved_coa_id": active_coa_id,
+                            },
                             "gateway": {"executed": result.executed, "ok": result.ok, "reason": result.reason},
                             "attempts_this_step": attempts_this_step,
                             "max_step_attempts": max_step_attempts,

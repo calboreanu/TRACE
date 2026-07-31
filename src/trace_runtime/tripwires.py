@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional
@@ -145,7 +146,12 @@ class MetricThresholdTripwire(Tripwire):
         if not isinstance(metrics, dict) or self.metric not in metrics:
             raise MetricUnavailable(self.tripwire_id, self.metric)
         value = metrics[self.metric]
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(float(value))
+            or not 0.0 <= float(value) <= 1.0
+        ):
             raise MetricUnavailable(self.tripwire_id, self.metric)
         if _OPERATORS[self.operator](float(value), float(self.threshold)):
             return _ON_TRIGGER[self.on_trigger]

@@ -300,9 +300,43 @@ def validate_signature(bundle: Dict[str, Any], public_key_path: Path) -> BundleV
         return BundleValidationResult(False, "invalid signature over bundle_hash")
     return BundleValidationResult(True, "")
 
+
+def validate_unexercised_predicates(bundle: Dict[str, Any]) -> BundleValidationResult:
+    """Require every signed exemption to name a configured predicate exactly once."""
+    constraints = bundle.get("constraints") or {}
+    raw = constraints.get("unexercised_predicates", [])
+    if not isinstance(raw, list):
+        return BundleValidationResult(
+            False, "constraints.unexercised_predicates must be a list"
+        )
+    if len(set(raw)) != len(raw):
+        return BundleValidationResult(
+            False, "constraints.unexercised_predicates contains duplicate ids"
+        )
+    configured = {
+        entry.get("predicate_id")
+        for entry in (bundle.get("tripwire_predicates") or [])
+        if isinstance(entry, dict) and isinstance(entry.get("predicate_id"), str)
+    }
+    unknown = sorted(set(raw) - configured)
+    if unknown:
+        return BundleValidationResult(
+            False,
+            "constraints.unexercised_predicates not configured in "
+            f"tripwire_predicates: {unknown}",
+        )
+    if configured and set(raw) == configured:
+        return BundleValidationResult(
+            False,
+            "constraints.unexercised_predicates removes every configured predicate; "
+            "refusing a bundle with no active enforcement",
+        )
+    return BundleValidationResult(True, "")
+
 def validate_bundle(bundle: Dict[str, Any], public_key_path: Path) -> BundleValidationResult:
     for check in (
         validate_schema,
+        validate_unexercised_predicates,
         validate_bundle_hash,
         validate_plan_tool_consistency,
         validate_decision_tree_totality,

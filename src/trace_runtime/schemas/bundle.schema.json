@@ -64,6 +64,12 @@
           },
           "description": "Signature-covered side-effect classes authorized for this operation. Epistemic classes cannot be authorized."
         },
+        "unexercised_predicates": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Signature-covered predicate ids declared unexercised before the run. Every id must also appear in tripwire_predicates."
+        },
         "allowed_targets": {
           "type": "array",
           "items": {"type": "string"},

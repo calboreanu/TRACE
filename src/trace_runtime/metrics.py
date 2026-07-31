@@ -327,7 +327,11 @@ def compute_tmd(
         for step in steps:
             if step.get("tool_id") != tool:
                 continue
-            step_target = step.get("target")
+            step_params = step.get("params") or {}
+            step_target = step.get(
+                "target",
+                step_params.get("target") if isinstance(step_params, dict) else None,
+            )
             if step_target is None or step_target == target:
                 return True
         return False

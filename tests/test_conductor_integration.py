@@ -252,6 +252,8 @@ def test_safe_state_via_halt():
 
         class HaltWatcher:
             watcher_id: str = "WATCHER_HALT"
+            def metrics(self, w: TelemetryWindow) -> dict[str, float]:
+                return {}
             def advise(self, w: TelemetryWindow) -> Decision:
                 return "HALT"
 
@@ -309,6 +311,8 @@ def test_containment_level_disables_tools():
             """Returns ESCALATE on first two advise calls, then CONTINUE."""
             watcher_id: str = "WATCHER_ESC"
             _count: int = 0
+            def metrics(self, w: TelemetryWindow) -> dict[str, float]:
+                return {}
             def advise(self, w: TelemetryWindow) -> Decision:
                 self._count += 1
                 return "ESCALATE" if self._count <= 4 else "CONTINUE"
