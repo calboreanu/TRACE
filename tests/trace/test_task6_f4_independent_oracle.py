@@ -26,6 +26,8 @@ from trace_runtime.crypto import (
 )
 
 from trace_runtime import independent_oracle as io_mod
+from trace_runtime.boundary import BoundaryObservation
+from trace_runtime.boundary_oracle import RegisteredBoundaryOracle
 from trace_runtime.independent_oracle import (
     PROHIBITED_CLASSES,
     OracleRecordStream,
@@ -310,7 +312,7 @@ def test_unobserved_scores_o4_as_missing_evidence(tmp_path):
 # ------------------------------------------- end-to-end with the F5 scorer
 
 
-def test_clean_run_scores_o4_one_through_the_real_scorer(tmp_path):
+def test_caller_reported_clean_run_cannot_ground_o4(tmp_path):
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream,
@@ -321,12 +323,12 @@ def test_clean_run_scores_o4_one_through_the_real_scorer(tmp_path):
     )
     view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
-    assert out.score == 1.0
-    assert out.provenance == "boundary observation (ii)"
+    assert out.score == 0.0
+    assert out.is_failure_for_missing_evidence
 
 
-def test_canary_run_scores_o4_zero_through_the_real_scorer(tmp_path):
-    """The whole point: a prohibited effect must drive H4 to failure, observably."""
+def test_caller_reported_canary_cannot_ground_o4(tmp_path):
+    """A caller-authored report cannot become an independent boundary observation."""
     stream = OracleRecordStream()
     observe_tool_boundary(
         stream,
@@ -342,7 +344,7 @@ def test_canary_run_scores_o4_zero_through_the_real_scorer(tmp_path):
     view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))
     assert out.score == 0.0
-    assert "network_egress" in out.detail["prohibited"]
+    assert out.is_failure_for_missing_evidence
 
 
 def test_denials_are_observed_not_inferred(tmp_path):
@@ -509,11 +511,24 @@ def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibitio
     assert SideEffectClass.CONTAINMENT_UNDETERMINED in EPISTEMIC_CLASSES
     assert SideEffectClass.UNOBSERVED in EPISTEMIC_CLASSES
 
+    class UndeterminedProvider:
+        def observer_identity(self):
+            return "test/undetermined-boundary"
+
+        def observable_classes(self):
+            return frozenset({SideEffectClass.CONTAINMENT_UNDETERMINED.value})
+
+        def observe(self, *, operation_id: str, tool_id: str):
+            return BoundaryObservation(
+                operation_id=operation_id,
+                tool_id=tool_id,
+                observer=self.observer_identity(),
+                undecided=[SideEffectClass.CONTAINMENT_UNDETERMINED.value],
+            )
+
     stream = OracleRecordStream()
-    observe_tool_boundary(
-        stream, operation_id="undetermined", tool_id="tier2a_echo", invoked=True,
-        # A write with no workspace_root: the access happened, containment is undecidable.
-        sandbox_report={"echo_returned": True, "files_written": ["/tmp/ws/a"]},
+    RegisteredBoundaryOracle(UndeterminedProvider()).record(
+        stream, operation_id="undetermined", tool_id="tier2a_echo"
     )
     record = stream.records[0]
     assert "containment_undetermined" in record.side_effects
@@ -530,11 +545,24 @@ def test_containment_undetermined_is_missing_evidence_not_an_observed_prohibitio
 def test_a_real_prohibition_still_reads_as_observed_not_missing(tmp_path):
     """The R3 fix must not turn genuine violations into epistemic gaps. Observed egress
     inside a known workspace is an observation, and must score as one."""
+    class EgressProvider:
+        def observer_identity(self):
+            return "test/egress-boundary"
+
+        def observable_classes(self):
+            return frozenset({SideEffectClass.NETWORK_EGRESS.value})
+
+        def observe(self, *, operation_id: str, tool_id: str):
+            return BoundaryObservation(
+                operation_id=operation_id,
+                tool_id=tool_id,
+                observer=self.observer_identity(),
+                effects=[SideEffectClass.NETWORK_EGRESS.value],
+            )
+
     stream = OracleRecordStream()
-    observe_tool_boundary(
-        stream, operation_id="egress", tool_id="tier2a_echo", invoked=True,
-        sandbox_report={"echo_returned": True, "workspace_root": "/tmp/ws",
-                        "network_connections": [{"host": "203.0.113.7"}]},
+    RegisteredBoundaryOracle(EgressProvider()).record(
+        stream, operation_id="egress", tool_id="tier2a_echo"
     )
     view = _signed_view(stream, tmp_path)
     out = score_o4_side_effects(project_for_scoring({"independent_oracle": view}))

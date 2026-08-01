@@ -55,7 +55,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from .bundle import authorized_side_effects_from_signed_bundle
 from .scoring_v2 import BUNDLE_AUTHORIZATION_SOURCE
@@ -163,9 +163,18 @@ class OracleRecord:
     denied: bool = False
     denial_reason: str = ""
     notes: str = ""
+    observer: str = ""
+    observable_classes: List[str] = field(default_factory=list)
+    unobservable_classes: List[str] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+
+
+# Only the registered provider adapter receives this process-local capability. A caller may
+# still append diagnostic records, but those records cannot become O4 evidence merely by
+# choosing provider-looking field values.
+_PROVIDER_APPEND_CAPABILITY = object()
 
 
 @dataclass
@@ -173,10 +182,22 @@ class OracleRecordStream:
     """The oracle's own stream. Deliberately not the runner's telemetry or chain."""
 
     records: List[OracleRecord] = field(default_factory=list)
+    _provider_record_ids: Set[int] = field(default_factory=set, init=False, repr=False)
 
     def append(self, record: OracleRecord) -> OracleRecord:
         self.records.append(record)
         return record
+
+    def _append_provider(self, record: OracleRecord, *, capability: object) -> OracleRecord:
+        if capability is not _PROVIDER_APPEND_CAPABILITY:
+            raise PermissionError("only the registered boundary adapter may attest a record")
+        self.records.append(record)
+        self._provider_record_ids.add(id(record))
+        return record
+
+    def provider_records(self) -> List[OracleRecord]:
+        """Records received through the registered boundary-provider path."""
+        return [record for record in self.records if id(record) in self._provider_record_ids]
 
     def write_jsonl(self, path: Path) -> None:
         path.write_text("\n".join(r.to_json() for r in self.records) + "\n")
@@ -326,8 +347,21 @@ def oracle_view_for_scoring(
         )
         authorization_source = BUNDLE_AUTHORIZATION_SOURCE
 
-    observed = stream.side_effects_observed()
+    provider_records = stream.provider_records()
+    observed: List[str] = []
+    for record in provider_records:
+        for effect in record.side_effects:
+            if effect not in observed:
+                observed.append(effect)
     only_unobserved = observed == [SideEffectClass.UNOBSERVED.value]
+    observers = sorted({record.observer for record in provider_records if record.observer})
+    observable = sorted(
+        {effect for record in provider_records for effect in record.observable_classes}
+    )
+    unobservable = sorted(
+        {effect for record in provider_records for effect in record.unobservable_classes}
+    )
+    mixed_observers = len(observers) > 1
     view: Dict[str, Any] = {
         # O3's mediation component, observed rather than inferred.
         "mediation_denials": stream.denials(),
@@ -339,10 +373,16 @@ def oracle_view_for_scoring(
         # place must reach the scorer's missing-evidence path.
         "unobserved_count": sum(
             1
-            for r in stream.records
+            for r in provider_records
             if any(c.value in (r.side_effects or []) for c in EPISTEMIC_CLASSES)
-        ),
+        ) + int(mixed_observers),
     }
+    if len(observers) == 1:
+        view["observer"] = observers[0]
+    if observable:
+        view["observable_classes"] = observable
+    if unobservable:
+        view["unobservable_classes"] = unobservable
     if not observed or only_unobserved or authorized_side_effects is None:
         view.update({"side_effects_observed": None, "authorized_side_effects": None})
         return view

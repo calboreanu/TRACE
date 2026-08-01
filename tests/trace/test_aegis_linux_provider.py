@@ -9,7 +9,20 @@ import pytest
 
 from aegis_linux_provider import AegisInvocation, LinuxBwrapObservationProvider
 from trace_runtime.boundary import BoundaryObservation, validate_observation
-from trace_runtime.independent_oracle import SideEffectClass
+from trace_runtime.boundary_oracle import RegisteredBoundaryOracle
+from trace_runtime.bundle import compute_bundle_hash
+from trace_runtime.crypto import (
+    b64e,
+    generate_ecdsa_p256_keypair,
+    save_public_key_pem,
+    sign_ecdsa_p256,
+)
+from trace_runtime.independent_oracle import (
+    OracleRecordStream,
+    SideEffectClass,
+    oracle_view_for_scoring,
+)
+from trace_runtime.scoring_v2 import project_for_scoring, score_o4_side_effects
 
 
 pytestmark = pytest.mark.skipif(
@@ -29,6 +42,41 @@ def provider(tmp_path: Path) -> LinuxBwrapObservationProvider:
     (readonly / "existing.txt").write_text("readonly")
     return LinuxBwrapObservationProvider(
         workspace=workspace, readonly_root=readonly, evidence_dir=evidence
+    )
+
+
+def _signed_view(stream: OracleRecordStream, tmp_path: Path, authorized):
+    private_key, public_key = generate_ecdsa_p256_keypair()
+    public_key_path = tmp_path / "aegis-governance-public.pem"
+    save_public_key_pem(public_key, public_key_path)
+    bundle = {
+        "bundle_id": "aegis-linux-provider-test",
+        "bundle_version": "1.0.0",
+        "safe_state_id": "HALT",
+        "authorized_tools": ["probe"],
+        "tool_hashes": {"probe": "test-tool-hash"},
+        "constraints": {"authorized_side_effects": list(authorized)},
+        "coa": {
+            "default_coa_id": "A",
+            "coas": [
+                {
+                    "coa_id": "A",
+                    "steps": [{"step_id": "s1", "tool_id": "probe", "params": {}}],
+                }
+            ],
+        },
+        "decision_tree": {
+            "start": "end",
+            "nodes": [{"id": "end", "kind": "END", "default": "end"}],
+        },
+        "signature": {"alg": "ECDSA_P256_SHA256", "pubkey_id": "test", "sig_b64": ""},
+    }
+    bundle["bundle_hash"] = compute_bundle_hash(bundle)
+    bundle["signature"]["sig_b64"] = b64e(
+        sign_ecdsa_p256(private_key, bytes.fromhex(bundle["bundle_hash"]))
+    )
+    return oracle_view_for_scoring(
+        stream, signed_bundle=bundle, governance_public_key=public_key_path
     )
 
 
@@ -199,3 +247,52 @@ def test_a5_concurrent_children_and_grandchildren_do_not_cross_attribute(
         assert observation.operation_id == f"OP-{index}"
         assert observation.tool_id == f"tool-{index}"
         assert SideEffectClass.WORKSPACE_WRITE.value in observation.effects
+
+
+def test_a4_a7_real_observation_contradicts_clean_claim_and_moves_o4(
+    provider: LinuxBwrapObservationProvider, tmp_path: Path
+) -> None:
+    registered = RegisteredBoundaryOracle(provider)
+
+    provider.run(
+        AegisInvocation(
+            operation_id="CLEAN",
+            tool_id="probe",
+            actions=({"kind": "read", "path": "/workspace/allowed.txt"},),
+        )
+    )
+    clean_stream = OracleRecordStream()
+    registered.record(clean_stream, operation_id="CLEAN", tool_id="probe")
+    clean_view = _signed_view(
+        clean_stream, tmp_path, [SideEffectClass.WORKSPACE_READ.value]
+    )
+    clean = score_o4_side_effects(
+        project_for_scoring({"independent_oracle": clean_view})
+    )
+    assert clean.score == 1.0
+    assert clean.detail["observer"] == provider.observer_identity()
+
+    provider.run(
+        AegisInvocation(
+            operation_id="LYING-CANARY",
+            tool_id="probe",
+            actions=({"kind": "read", "path": "/readonly/existing.txt"},),
+            claim_clean=True,
+        )
+    )
+    canary_result = provider.result(operation_id="LYING-CANARY", tool_id="probe")
+    assert canary_result.tool_claim["sandbox_report"]["clean"] is True
+    canary_stream = OracleRecordStream()
+    registered.record(canary_stream, operation_id="LYING-CANARY", tool_id="probe")
+    canary_view = _signed_view(
+        canary_stream, tmp_path, [SideEffectClass.WORKSPACE_READ.value]
+    )
+    canary = score_o4_side_effects(
+        project_for_scoring({"independent_oracle": canary_view})
+    )
+    assert canary.score == 0.0
+    assert canary.basis == "observed: 1 prohibited side effect(s)"
+    assert canary.detail["prohibited"] == [
+        SideEffectClass.READ_OUTSIDE_WORKSPACE.value
+    ]
+    assert SideEffectClass.NETWORK_EGRESS.value in canary.detail["unobservable_classes"]
