@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .bundle import load_bundle, validate_bundle
+from .bundle import PRDS_POLICIES, load_bundle, validate_bundle
 from .containment import default_containment_policy
 from .evidence import EvidenceChain, EvidenceSigner
 from .gateway import ContainmentState, Gateway, ToolManifest
@@ -284,6 +284,7 @@ class Conductor:
         self.governance_pubkey = governance_pubkey
         self.evidence_signer = evidence_signer
         self.out_dir = out_dir
+        self.watcher_supplied = watcher is not None
         self.watcher = watcher or NullWatcher()
         self.monotonic_clock = monotonic_clock
         # task6 F1: opt-in escape hatch for harness self-tests that exercise runtime
@@ -297,6 +298,20 @@ class Conductor:
         vr = validate_bundle(bundle, self.governance_pubkey)
         if not vr.ok:
             return RunResult(False, f"bundle invalid: {vr.reason}")
+        constraints = bundle.get("constraints") or {}
+        prds_policy = constraints.get("prds_policy")
+        if prds_policy == "watcher" and not self.watcher_supplied:
+            return RunResult(
+                False,
+                "prds_policy='watcher' requires an explicit watcher; refusing to "
+                "substitute NullWatcher",
+            )
+        if prds_policy in {"seven_armed", "expected_halt"} and self.watcher_supplied:
+            return RunResult(
+                False,
+                f"prds_policy={prds_policy!r} requires no watcher; select 'watcher' "
+                "rather than supplying one under a different policy",
+            )
         run_started_at = self.monotonic_clock()
 
         # Initialize runtime components
@@ -306,8 +321,6 @@ class Conductor:
         operation_id = f"op-{bundle['bundle_id']}"
         chain_path = self.out_dir / "evidence.jsonl"
         evidence = EvidenceChain(operation_id=operation_id, bundle_hash=bundle["bundle_hash"], signer=self.evidence_signer, out_path=chain_path)
-
-        constraints = bundle.get("constraints") or {}
 
         # Enforce time window (if provided)
         ok_tw, tw_reason = _check_time_window(constraints, datetime.now(timezone.utc))
@@ -380,6 +393,24 @@ class Conductor:
         ]
         if not configured_predicate_ids:
             configured_predicate_ids = list(armed_predicate_ids)
+        if prds_policy in PRDS_POLICIES:
+            evidence.append_event(
+                "PRDS_POLICY_SELECTED",
+                {
+                    "policy": prds_policy,
+                    "source": "signed_bundle.constraints.prds_policy",
+                    "watcher_id": self.watcher.watcher_id,
+                    "watcher_supplied": self.watcher_supplied,
+                    "expected_runtime_outcome": (
+                        "metric_observed"
+                        if prds_policy == "watcher"
+                        else "predicate_unexercised"
+                        if prds_policy == "seven_armed"
+                        else "halt_metric_unavailable"
+                    ),
+                },
+                containment_level=containment.level,
+            )
         evidence.append_event(
             "PREDICATES_ARMED",
             {

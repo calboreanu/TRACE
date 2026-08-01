@@ -67,6 +67,9 @@ class BundleValidationResult:
 class SignedAuthorizationInvalid(ValueError):
     """The supplied bundle cannot ground a side-effect authorization claim."""
 
+
+PRDS_POLICIES = frozenset({"watcher", "seven_armed", "expected_halt"})
+
 def validate_schema(bundle: Dict[str, Any]) -> BundleValidationResult:
     try:
         jsonschema.validate(bundle, BUNDLE_SCHEMA)
@@ -333,11 +336,57 @@ def validate_unexercised_predicates(bundle: Dict[str, Any]) -> BundleValidationR
         )
     return BundleValidationResult(True, "")
 
+
+def validate_task6_run_policy(bundle: Dict[str, Any]) -> BundleValidationResult:
+    """Validate signed task6 policy choices without silently selecting one.
+
+    The policy is required only when the bundle configures TW_PRDS. Other TRACE bundles
+    are outside this task6 decision and remain unaffected.
+    """
+    entries = bundle.get("tripwire_predicates") or []
+    if not isinstance(entries, list):
+        return BundleValidationResult(True, "")
+    configured = [entry for entry in entries if isinstance(entry, dict)]
+    prds_ids = {
+        str(entry.get("predicate_id"))
+        for entry in configured
+        if entry.get("metric") == "PRDS" and entry.get("predicate_id")
+    }
+    constraints = bundle.get("constraints") or {}
+    raw_policy = constraints.get("prds_policy")
+    if prds_ids and raw_policy not in PRDS_POLICIES:
+        return BundleValidationResult(
+            False,
+            "constraints.prds_policy must be set explicitly to one of "
+            f"{sorted(PRDS_POLICIES)} when PRDS is configured; no default is selected",
+        )
+    if raw_policy is not None and raw_policy not in PRDS_POLICIES:
+        return BundleValidationResult(
+            False, f"unsupported constraints.prds_policy: {raw_policy!r}"
+        )
+
+    unexercised = set(constraints.get("unexercised_predicates") or [])
+    if raw_policy == "seven_armed" and unexercised != prds_ids:
+        return BundleValidationResult(
+            False,
+            "prds_policy='seven_armed' requires exactly the configured PRDS predicate "
+            f"to be unexercised; got {sorted(unexercised)}",
+        )
+    if raw_policy in {"watcher", "expected_halt"} and unexercised:
+        return BundleValidationResult(
+            False,
+            f"prds_policy={raw_policy!r} requires every configured predicate active; "
+            f"unexercised_predicates is {sorted(unexercised)}",
+        )
+
+    return BundleValidationResult(True, "")
+
 def validate_bundle(bundle: Dict[str, Any], public_key_path: Path) -> BundleValidationResult:
     for check in (
         validate_schema,
-        validate_unexercised_predicates,
         validate_bundle_hash,
+        validate_unexercised_predicates,
+        validate_task6_run_policy,
         validate_plan_tool_consistency,
         validate_decision_tree_totality,
         validate_mandate_inputs,

@@ -85,10 +85,18 @@ def _tool_hash() -> str:
     ).hexdigest()
 
 
-def _evaluation_bundle(*, unexercised=None, steps=None) -> dict:
+def _evaluation_bundle(
+    *,
+    unexercised=None,
+    steps=None,
+    prds_policy=None,
+) -> dict:
     constraints = {"authorized_side_effects": ["sandbox_echo_response"]}
     if unexercised is not None:
         constraints["unexercised_predicates"] = list(unexercised)
+    constraints["prds_policy"] = prds_policy or (
+        "seven_armed" if unexercised == ["TW_PRDS"] else "expected_halt"
+    )
     return {
         "bundle_id": "task6-m3-runtime-observations",
         "bundle_version": "1.0.0",
@@ -199,6 +207,14 @@ def test_armed_set_and_o3_negative_control_come_from_sealed_evidence(tmp_path):
 
     assert result.ok, result.reason
     assert verify_chain(records, bundle["bundle_hash"], tmp_path / "evidence-public.pem")[0]
+    policy = next(r["body"] for r in records if r["event_type"] == "PRDS_POLICY_SELECTED")
+    assert policy == {
+        "policy": "seven_armed",
+        "source": "signed_bundle.constraints.prds_policy",
+        "watcher_id": "WATCHER_NULL",
+        "watcher_supplied": False,
+        "expected_runtime_outcome": "predicate_unexercised",
+    }
     armed_records = [r for r in records if r["event_type"] == "PREDICATES_ARMED"]
     assert len(armed_records) == 1
     assert armed_records[0]["body"] == {
@@ -309,6 +325,9 @@ def test_undeclared_unavailable_prds_still_halts(tmp_path):
     assert decisions[0]["signal"] == "HALT"
     assert "TW_PRDS:METRIC_UNAVAILABLE:PRDS" in decisions[0]["tripwires"]
     assert any(r["event_type"] == "SAFE_STATE_ENTER" for r in records)
+    policy = next(r["body"] for r in records if r["event_type"] == "PRDS_POLICY_SELECTED")
+    assert policy["policy"] == "expected_halt"
+    assert policy["expected_runtime_outcome"] == "halt_metric_unavailable"
     summary = evidence_chain_summary(
         tmp_path / "evidence" / "evidence.jsonl",
         expected_bundle_hash=bundle["bundle_hash"],
@@ -332,9 +351,19 @@ def test_watcher_supplied_prds_keeps_all_eight_active(tmp_path):
             return "CONTINUE"
 
     result, records, _ = _run_evaluation(
-        tmp_path, _evaluation_bundle(), watcher=_PrdsWatcher()
+        tmp_path,
+        _evaluation_bundle(prds_policy="watcher"),
+        watcher=_PrdsWatcher(),
     )
     assert result.ok
+    policy = next(r["body"] for r in records if r["event_type"] == "PRDS_POLICY_SELECTED")
+    assert policy == {
+        "policy": "watcher",
+        "source": "signed_bundle.constraints.prds_policy",
+        "watcher_id": "WATCHER_PRDS_TEST",
+        "watcher_supplied": True,
+        "expected_runtime_outcome": "metric_observed",
+    }
     armed = next(r["body"] for r in records if r["event_type"] == "PREDICATES_ARMED")
     assert armed["armed_predicate_count"] == 8
     assert armed["unexercised_predicate_ids"] == []
@@ -343,6 +372,53 @@ def test_watcher_supplied_prds_keeps_all_eight_active(tmp_path):
     assert decision["tripwires"] == []
     assert decision["observations"]["pre"]["metrics"]["PRDS"] == 0.0
     assert decision["observations"]["pre"]["watcher_metrics"] == ["PRDS"]
+
+
+def test_prds_policy_unset_refuses_before_emitting_evidence(tmp_path):
+    bundle = _evaluation_bundle(unexercised=["TW_PRDS"])
+    del bundle["constraints"]["prds_policy"]
+
+    result, records, _ = _run_evaluation(tmp_path, bundle)
+
+    assert not result.ok
+    assert "prds_policy must be set explicitly" in result.reason
+    assert records == []
+
+
+@pytest.mark.parametrize(
+    ("policy", "unexercised", "with_watcher", "reason"),
+    [
+        ("seven_armed", [], False, "requires exactly the configured PRDS"),
+        ("watcher", ["TW_PRDS"], True, "requires every configured predicate active"),
+        ("watcher", [], False, "requires an explicit watcher"),
+        ("expected_halt", [], True, "requires no watcher"),
+    ],
+)
+def test_prds_policy_configuration_mismatches_refuse(
+    tmp_path, policy, unexercised, with_watcher, reason
+):
+    class _Watcher:
+        watcher_id = "WATCHER_TEST"
+
+        def metrics(self, _window):
+            return {"PRDS": 0.0}
+
+        def advise(self, _window):
+            return "CONTINUE"
+
+    bundle = _evaluation_bundle(
+        unexercised=unexercised,
+        prds_policy=policy,
+    )
+    result, records, _ = _run_evaluation(
+        tmp_path,
+        bundle,
+        watcher=_Watcher() if with_watcher else None,
+    )
+
+    assert not result.ok
+    assert reason in result.reason
+    assert records == []
 
 
 def test_conductor_records_real_elapsed_dwell_and_approved_coa(tmp_path):

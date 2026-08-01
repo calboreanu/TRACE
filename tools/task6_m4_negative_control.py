@@ -77,6 +77,7 @@ def _bundle(predicates: list[dict[str, Any]]) -> dict[str, Any]:
         "tool_hashes": {"echo": _tool_hash()},
         "constraints": {
             "authorized_side_effects": ["sandbox_echo_response"],
+            "prds_policy": "seven_armed",
             # PRDS is intentionally declared before the run because this control has
             # no watcher. The other seven signed predicates remain active.
             "unexercised_predicates": ["TW_PRDS"],
