@@ -1,0 +1,335 @@
+{
+  "accesses": [
+    {
+      "access": "write",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/direct-1.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/etc/ld.so.cache",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/lib/aarch64-linux-gnu/libm.so.6",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/lib/aarch64-linux-gnu/libz.so.1",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/lib/aarch64-linux-gnu/libexpat.so.1",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/lib/aarch64-linux-gnu/libc.so.6",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/proc/sys/vm/overcommit_memory",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/locale/locale-archive",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/share/locale/locale.alias",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/lib/locale/C.UTF-8/LC_CTYPE",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/locale/C.utf8/LC_CTYPE",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/aarch64-linux-gnu/gconv/gconv-modules.cache",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/pyvenv.cfg",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/bin/pyvenv.cfg",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/bin/python3._pth",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/bin/python3.13._pth",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/usr/bin/pybuilddir.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/etc/localtime",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/encodings/__pycache__/__init__.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/encodings",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/encodings/__pycache__/aliases.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/encodings/__pycache__/utf_8.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/etc/nsswitch.conf",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/etc/passwd",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/local/lib/python3.13/dist-packages",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3/dist-packages",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3/dist-packages/distutils-precedence.pth",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/encodings/__pycache__/utf_8_sig.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/lib-dynload",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/local/lib/python3.13/dist-packages",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3/dist-packages",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3/dist-packages/_distutils_hack/__pycache__/__init__.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3/dist-packages/zope.interface-7.2-nspkg.pth",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/__pycache__/types.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/importlib/__pycache__/__init__.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/importlib",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/importlib/__pycache__/_abc.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/usr/lib/python3.13/__pycache__/linecache.cpython-313.pyc",
+      "syscall": "openat"
+    },
+    {
+      "access": "write",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/grandchild-1.txt",
+      "syscall": "openat"
+    }
+  ],
+  "environment": {
+    "bwrap": "bubblewrap 0.11.0",
+    "kernel": "6.17.0-19-generic",
+    "strace": "strace -- version 6.16"
+  },
+  "observable_classes": [
+    "containment_undetermined",
+    "read_outside_workspace",
+    "workspace_read",
+    "workspace_write",
+    "write_outside_workspace"
+  ],
+  "observation": {
+    "denial_reason": "",
+    "denied": false,
+    "effects": [
+      "workspace_write",
+      "read_outside_workspace",
+      "workspace_read"
+    ],
+    "undecided": []
+  },
+  "observer": "aegis/bwrap-userns+strace-openat-v1",
+  "observer_pid": 10111,
+  "operation_id": "CONCURRENT-1",
+  "returncode": 0,
+  "tool_claim": {
+    "action_results": [
+      {
+        "kind": "write",
+        "ok": true
+      },
+      {
+        "kind": "spawn",
+        "ok": true
+      }
+    ],
+    "sandbox_report": {
+      "clean": false,
+      "violations": []
+    },
+    "status": "PASS"
+  },
+  "tool_id": "tool-1"
+}

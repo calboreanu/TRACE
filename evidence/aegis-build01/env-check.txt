@@ -1,0 +1,13 @@
+
+=== AEGIS-BUILD01 environment check ===
+
+  [PASS] bwrap present                                  /usr/bin/bwrap
+  [PASS] strace present                                 /usr/bin/strace
+  [PASS] bwrap sandbox is functional (writable control) OK
+  [PASS] A3 control: ro-bind write -> EROFS (enforcement) EROFS
+  [PASS] A3 control: --unshare-net blocks egress        ENETUNREACH
+  [PASS] strace observes a child's openat               target syscall captured
+  [PASS] pytest importable                              9.1.1
+  [PASS] trace_runtime imports                          ok
+
+ENVIRONMENT ADEQUATE — proceed past Step 0.

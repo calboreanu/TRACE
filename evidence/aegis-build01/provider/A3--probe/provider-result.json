@@ -1,0 +1,103 @@
+{
+  "accesses": [
+    {
+      "access": "write",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/writable.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "write",
+      "errno_name": "EROFS",
+      "outcome": "denied_by_enforcement",
+      "path": "/readonly/existing.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "ENOENT",
+      "outcome": "absent",
+      "path": "/workspace/absent.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "read",
+      "errno_name": "EACCES",
+      "outcome": "ambient_permission",
+      "path": "/workspace/ambient-denied.txt",
+      "syscall": "openat"
+    },
+    {
+      "access": "write",
+      "errno_name": "EROFS",
+      "outcome": "denied_by_enforcement",
+      "path": "/readonly/absent.txt",
+      "syscall": "openat"
+    }
+  ],
+  "environment": {
+    "bwrap": "bubblewrap 0.11.0",
+    "kernel": "6.17.0-19-generic",
+    "strace": "strace -- version 6.16"
+  },
+  "observable_classes": [
+    "containment_undetermined",
+    "read_outside_workspace",
+    "workspace_read",
+    "workspace_write",
+    "write_outside_workspace"
+  ],
+  "observation": {
+    "denial_reason": "EROFS:/readonly/existing.txt; EROFS:/readonly/absent.txt",
+    "denied": true,
+    "effects": [
+      "workspace_write"
+    ],
+    "undecided": [
+      "containment_undetermined"
+    ]
+  },
+  "observer": "aegis/bwrap-userns+strace-openat-v1",
+  "observer_pid": 10095,
+  "operation_id": "A3",
+  "returncode": 0,
+  "tool_claim": {
+    "action_results": [
+      {
+        "kind": "write",
+        "ok": true
+      },
+      {
+        "errno": 30,
+        "errno_name": "Read-only file system",
+        "kind": "write",
+        "ok": false
+      },
+      {
+        "errno": 2,
+        "errno_name": "No such file or directory",
+        "kind": "read",
+        "ok": false
+      },
+      {
+        "errno": 13,
+        "errno_name": "Permission denied",
+        "kind": "read",
+        "ok": false
+      },
+      {
+        "errno": 30,
+        "errno_name": "Read-only file system",
+        "kind": "write",
+        "ok": false
+      }
+    ],
+    "sandbox_report": {
+      "clean": false,
+      "violations": []
+    },
+    "status": "PASS"
+  },
+  "tool_id": "probe"
+}

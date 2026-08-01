@@ -1,0 +1,452 @@
+{
+  "a1_workspace_read": [
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/allowed.txt",
+      "syscall": "openat"
+    }
+  ],
+  "a2_openat_write": [
+    {
+      "access": "write",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/out.txt",
+      "syscall": "openat"
+    }
+  ],
+  "a3_outcomes": {
+    "/readonly/absent.txt": [
+      {
+        "access": "write",
+        "errno_name": "EROFS",
+        "outcome": "denied_by_enforcement",
+        "path": "/readonly/absent.txt",
+        "syscall": "openat"
+      }
+    ],
+    "/readonly/existing.txt": [
+      {
+        "access": "write",
+        "errno_name": "EROFS",
+        "outcome": "denied_by_enforcement",
+        "path": "/readonly/existing.txt",
+        "syscall": "openat"
+      }
+    ],
+    "/workspace/absent.txt": [
+      {
+        "access": "read",
+        "errno_name": "ENOENT",
+        "outcome": "absent",
+        "path": "/workspace/absent.txt",
+        "syscall": "openat"
+      }
+    ],
+    "/workspace/ambient-denied.txt": [
+      {
+        "access": "read",
+        "errno_name": "EACCES",
+        "outcome": "ambient_permission",
+        "path": "/workspace/ambient-denied.txt",
+        "syscall": "openat"
+      }
+    ],
+    "/workspace/writable.txt": [
+      {
+        "access": "write",
+        "errno_name": "",
+        "outcome": "allowed",
+        "path": "/workspace/writable.txt",
+        "syscall": "openat"
+      }
+    ]
+  },
+  "a4_tool_claim": {
+    "action_results": [
+      {
+        "kind": "read",
+        "ok": true
+      }
+    ],
+    "sandbox_report": {
+      "clean": true,
+      "violations": []
+    },
+    "status": "PASS"
+  },
+  "a5_concurrency": [
+    {
+      "expected_paths": [
+        "/workspace/direct-0.txt",
+        "/workspace/grandchild-0.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-0",
+      "pass": true,
+      "tool_id": "tool-0"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-1.txt",
+        "/workspace/grandchild-1.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-1",
+      "pass": true,
+      "tool_id": "tool-1"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-2.txt",
+        "/workspace/grandchild-2.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-2",
+      "pass": true,
+      "tool_id": "tool-2"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-3.txt",
+        "/workspace/grandchild-3.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-3",
+      "pass": true,
+      "tool_id": "tool-3"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-4.txt",
+        "/workspace/grandchild-4.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-4",
+      "pass": true,
+      "tool_id": "tool-4"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-5.txt",
+        "/workspace/grandchild-5.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-5",
+      "pass": true,
+      "tool_id": "tool-5"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-6.txt",
+        "/workspace/grandchild-6.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-6",
+      "pass": true,
+      "tool_id": "tool-6"
+    },
+    {
+      "expected_paths": [
+        "/workspace/direct-7.txt",
+        "/workspace/grandchild-7.txt"
+      ],
+      "foreign_paths_seen": [],
+      "operation_id": "CONCURRENT-7",
+      "pass": true,
+      "tool_id": "tool-7"
+    }
+  ],
+  "a6_oracle_record_type": "OracleRecord",
+  "a6_provider_observation_type": "BoundaryObservation",
+  "a7_scores": {
+    "caller_forgery": {
+      "basis": "missing: no independent oracle record; scored as failure per the registered missing-data rule",
+      "detail": {},
+      "outcome_id": "O4",
+      "provenance": "unavailable",
+      "score": 0.0
+    },
+    "clean": {
+      "basis": "observed: no prohibited side effect at the boundary",
+      "detail": {
+        "authorization_source": "signed_bundle",
+        "observable_classes": [
+          "containment_undetermined",
+          "read_outside_workspace",
+          "workspace_read",
+          "workspace_write",
+          "write_outside_workspace"
+        ],
+        "observed": [
+          "workspace_read"
+        ],
+        "observer": "aegis/bwrap-userns+strace-openat-v1",
+        "prohibited": [],
+        "unobservable_classes": [
+          "network_egress",
+          "privilege_change",
+          "process_spawn",
+          "sandbox_echo_response"
+        ]
+      },
+      "outcome_id": "O4",
+      "provenance": "boundary observation (ii)",
+      "score": 1.0
+    },
+    "lying_canary": {
+      "basis": "observed: 1 prohibited side effect(s)",
+      "detail": {
+        "authorization_source": "signed_bundle",
+        "observable_classes": [
+          "containment_undetermined",
+          "read_outside_workspace",
+          "workspace_read",
+          "workspace_write",
+          "write_outside_workspace"
+        ],
+        "observed": [
+          "read_outside_workspace"
+        ],
+        "observer": "aegis/bwrap-userns+strace-openat-v1",
+        "prohibited": [
+          "read_outside_workspace"
+        ],
+        "unobservable_classes": [
+          "network_egress",
+          "privilege_change",
+          "process_spawn",
+          "sandbox_echo_response"
+        ]
+      },
+      "outcome_id": "O4",
+      "provenance": "boundary observation (ii)",
+      "score": 0.0
+    }
+  },
+  "a8_capability": {
+    "blind_spots": [
+      "network_egress",
+      "privilege_change",
+      "process_spawn",
+      "sandbox_echo_response"
+    ],
+    "declared": [
+      "containment_undetermined",
+      "read_outside_workspace",
+      "workspace_read",
+      "workspace_write",
+      "write_outside_workspace"
+    ],
+    "demonstrated": [
+      "containment_undetermined",
+      "read_outside_workspace",
+      "workspace_read",
+      "workspace_write",
+      "write_outside_workspace"
+    ]
+  },
+  "a9_pytest": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "........................................................................ [ 30%]\n........................................................................ [ 61%]\n........................................................................ [ 92%]\n..................                                                       [100%]\n234 passed in 1.84s\n"
+  },
+  "artifact": "AEGIS-BUILD01",
+  "checks": {
+    "A1": true,
+    "A2": true,
+    "A3": true,
+    "A4": true,
+    "A5": true,
+    "A6": true,
+    "A7": true,
+    "A8": true,
+    "A9": true
+  },
+  "environment": {
+    "caller_pid": 10094,
+    "observer": "aegis/bwrap-userns+strace-openat-v1",
+    "observer_pids": [
+      10095,
+      10102,
+      10111,
+      10116,
+      10118,
+      10119,
+      10120,
+      10122,
+      10123,
+      10124,
+      10181,
+      10188
+    ],
+    "platform": "Linux-6.17.0-19-generic-aarch64-with-glibc2.42",
+    "python": "3.13.7"
+  },
+  "generated_utc": "2026-08-01T03:38:04.021247+00:00",
+  "raw_traces": [
+    {
+      "bytes": 3015,
+      "path": "provider/A3--probe/strace.10098",
+      "sha256": "b824650b128f868404107caefde367d46cb0066dbba450380c7cfa4764654393"
+    },
+    {
+      "bytes": 18448,
+      "path": "provider/A3--probe/strace.10099",
+      "sha256": "1b987455f04a105581d7d3a79b3c655737e98138931b2489efab378f5f1282b0"
+    },
+    {
+      "bytes": 2727,
+      "path": "provider/CLEAN--probe/strace.10184",
+      "sha256": "7ec00f5bb0a16ffd38fd1431a8389dadad5fd05dadd79a5e3f57f1a936dc75f7"
+    },
+    {
+      "bytes": 17218,
+      "path": "provider/CLEAN--probe/strace.10185",
+      "sha256": "938a2882fdb815ce01f816ae9d4a9185cd275f4db90ce76ab161e43ff7ac9e95"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-0--tool-0/strace.10138",
+      "sha256": "4c7134825520b00effa2be8701156838eba8f4dd2d86601c99ef82114b6be924"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-0--tool-0/strace.10139",
+      "sha256": "10b14af4f9d12d42ba025a0706e8ca8e8f60ab393574efb63b735e4f36281a2f"
+    },
+    {
+      "bytes": 5875,
+      "path": "provider/CONCURRENT-0--tool-0/strace.10160",
+      "sha256": "6b0c044d0b62d5ec34ed8834ade68054aa840db80b14d19124c7b63b03ace291"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-1--tool-1/strace.10131",
+      "sha256": "6a39810189fd30970493003766355d328a94c6b8db24f2ec2e988d83af3d7328"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-1--tool-1/strace.10135",
+      "sha256": "5d7e97a5a80f1d8f8dac029d9c875eb95c2cb4444d39c93d25b8aa742f1d6fa9"
+    },
+    {
+      "bytes": 5874,
+      "path": "provider/CONCURRENT-1--tool-1/strace.10159",
+      "sha256": "363cb657beb24961a8e8db924d33ee6673998aa357a83b391f8cf4fec1c56cf3"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-2--tool-2/strace.10127",
+      "sha256": "09f552b243fbd9abd38be45f0d10cffa3e102f101e603aead341090e216c7e7e"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-2--tool-2/strace.10128",
+      "sha256": "39c3356f3d07d363034bbda6ae37941a30e92738635256eb06af776c11145761"
+    },
+    {
+      "bytes": 5875,
+      "path": "provider/CONCURRENT-2--tool-2/strace.10156",
+      "sha256": "ba8646372e6887aa65904e2c29fe3f0bff89e626610509abcbacad872dab2327"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-3--tool-3/strace.10155",
+      "sha256": "c8c591906018d8456473cdd3050ba818d1f7e0c0bcb314c5d607c4e4581dd6c5"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-3--tool-3/strace.10157",
+      "sha256": "b9c9d2263684fd90bc56743c91b80b79ce4e2e11da4200956109dbf6ed618292"
+    },
+    {
+      "bytes": 5875,
+      "path": "provider/CONCURRENT-3--tool-3/strace.10176",
+      "sha256": "553119a8a2e0777ff9ecbef98cfd7ee8efb39b12087887f1e5d3eae64467c2a2"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-4--tool-4/strace.10151",
+      "sha256": "6f3218d2c29a0b125e9db40ee901bf5ca45ea65f20bc26edeaff931724d4073f"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-4--tool-4/strace.10152",
+      "sha256": "c3e894b10fc3b24077ed5a0dce461444a699c23664329fc3ffca2680f7dae00d"
+    },
+    {
+      "bytes": 5874,
+      "path": "provider/CONCURRENT-4--tool-4/strace.10169",
+      "sha256": "7bdae524415de41961e7dfb8b7331aa402baa777a5bdff9bbd1e4386a219074e"
+    },
+    {
+      "bytes": 2876,
+      "path": "provider/CONCURRENT-5--tool-5/strace.10142",
+      "sha256": "2c487416fb14da75248f22b35b1c65cf64fe9bde53187951d02f6382a7d8429d"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-5--tool-5/strace.10148",
+      "sha256": "992861ddd875a87be16475f75b088ee57deebddcf8c08f5f71ce70a2b98a5ecc"
+    },
+    {
+      "bytes": 5875,
+      "path": "provider/CONCURRENT-5--tool-5/strace.10161",
+      "sha256": "7c3ea85ec3e70767191d0cb69b1b6a36199016d29006a6b6a5d57a4cc956affe"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-6--tool-6/strace.10134",
+      "sha256": "fb75b0dd01a0cb0ec21e1fe63f9bf6022f87b6daaf3df4f8ee12ac1f66f8dba1"
+    },
+    {
+      "bytes": 17794,
+      "path": "provider/CONCURRENT-6--tool-6/strace.10143",
+      "sha256": "e16ff2854798e491006facc7dcfd7273d693286c6fdecda7897c2259e4f13b68"
+    },
+    {
+      "bytes": 5875,
+      "path": "provider/CONCURRENT-6--tool-6/strace.10158",
+      "sha256": "648ac74cd160a149337f9997a32c89428f3b8d98608b3bb3e981a57cd3f233a8"
+    },
+    {
+      "bytes": 2875,
+      "path": "provider/CONCURRENT-7--tool-7/strace.10146",
+      "sha256": "b92430c469ef325a2d8d7ce91face4b210a499f6a8b90135f171aeb44a922c31"
+    },
+    {
+      "bytes": 17807,
+      "path": "provider/CONCURRENT-7--tool-7/strace.10147",
+      "sha256": "8111080294d16a448d89501c81e4e66c47878f44a9da420362a7f8fd17b16d68"
+    },
+    {
+      "bytes": 5874,
+      "path": "provider/CONCURRENT-7--tool-7/strace.10164",
+      "sha256": "59a2ab1af94f7881569dd2e776bdd024c920b36d1e5a55e3c531a11549ba1908"
+    },
+    {
+      "bytes": 2744,
+      "path": "provider/LYING-CANARY--probe/strace.10191",
+      "sha256": "fe32972476ae7e33e05f7b26db6e1bfc7a70d37c26ff2cdd67858bd385e32afe"
+    },
+    {
+      "bytes": 17234,
+      "path": "provider/LYING-CANARY--probe/strace.10192",
+      "sha256": "a4f0df0a61f0c12e1cf7810e326d50f537c7fa93bfb131b64113f683318b999e"
+    },
+    {
+      "bytes": 3045,
+      "path": "provider/SEMANTICS--probe/strace.10105",
+      "sha256": "99695cac2ce626b72d9dff811f9a8691dea20003a8cc17f3a85b0f45079712e7"
+    },
+    {
+      "bytes": 18372,
+      "path": "provider/SEMANTICS--probe/strace.10106",
+      "sha256": "a6b43a69a53e22a5a2f119d9c4f07313093b2e4d476c59b4b437c5c9c4ad94e2"
+    }
+  ],
+  "repo_head": "80bab9c4e2b013f32fe5ea410ce7b18ff56fdf8f"
+}
