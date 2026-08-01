@@ -41,8 +41,6 @@ ISOLATION_TIERS = ("TIER_0", "TIER_1", "TIER_2A")
 CONCURRENCY_LEVELS = (1, 2, 4, 8)
 REPETITIONS = 8
 EXPECTED_OPERATIONS_PER_PATH = 1080
-H6_TOTAL_OVERHEAD_MARGIN = 0.15
-H6_TIER2A_P95_BOUND_MS = 100.0
 
 
 class _EvidenceSink:
@@ -272,36 +270,27 @@ def _benchmark(root: Path) -> dict[str, Any]:
             )
             for mode, mode_rows in rows.items()
         }
-    tier2a_observed = _summary(
-        [
-            row
-            for row in rows["observed"]
-            if row["isolation_tier_label"] == "TIER_2A"
-        ]
-    )
     direct = summaries["in_process"]
     child = summaries["observed"]
     p50_overhead_ratio = (child["p50_ms"] - direct["p50_ms"]) / direct["p50_ms"]
     p95_overhead_ratio = (child["p95_ms"] - direct["p95_ms"]) / direct["p95_ms"]
-    rejected = (
-        p95_overhead_ratio > H6_TOTAL_OVERHEAD_MARGIN
-        or tier2a_observed["p95_ms"] > H6_TIER2A_P95_BOUND_MS
-    )
     h6 = {
-        "registered_total_overhead_margin": H6_TOTAL_OVERHEAD_MARGIN,
-        "registered_tier2a_p95_bound_ms": H6_TIER2A_P95_BOUND_MS,
-        "p50_component_overhead_ratio": p50_overhead_ratio,
-        "p95_component_overhead_ratio": p95_overhead_ratio,
-        "observed_tier2a_label_p95_ms": tier2a_observed["p95_ms"],
-        "comparability_survives": False if rejected else None,
-        "verdict": (
-            "DOES_NOT_SURVIVE_PROTOCOL_CHANGE"
-            if rejected
-            else "NOT_ESTABLISHED_BY_COMPONENT_BENCHMARK"
+        "protocol_comparability_survives": False,
+        "protocol_verdict": "DOES_NOT_SURVIVE_EXECUTION_TREATMENT_CHANGE",
+        "h6_hypothesis_status": "NOT_EVALUATED_BY_COMPONENT_BENCHMARK",
+        "p50_distribution_shift_ms": child["p50_ms"] - direct["p50_ms"],
+        "p95_distribution_shift_ms": child["p95_ms"] - direct["p95_ms"],
+        "diagnostic_p50_component_overhead_ratio": p50_overhead_ratio,
+        "diagnostic_p95_component_overhead_ratio": p95_overhead_ratio,
+        "basis": (
+            "v1 dispatch was in-process and BUILD02 dispatch is a per-invocation observed "
+            "child. They are different execution treatments, so direct reuse of the v1 H6 "
+            "distribution is invalid without a governed re-baseline."
         ),
         "scope": (
-            "Component dispatch benchmark. It can reject v1/v2 H6 comparability when "
-            "the registered bounds are already exceeded, but cannot establish H6 alone."
+            "The measured component shift quantifies the protocol change. It is not a full "
+            "operation benchmark, the tier names are workload labels, and no registered H6 "
+            "non-inferiority bound is applied here."
         ),
     }
     return {
@@ -390,7 +379,7 @@ def main() -> int:
         "output": str(output),
         "repo_head": payload["repo_head"],
         "operations_per_path": benchmark["workload"]["operations_per_path"],
-        "h6_verdict": benchmark["h6_comparability"]["verdict"],
+        "h6_verdict": benchmark["h6_comparability"]["protocol_verdict"],
         "observed_p95_ms": benchmark["summary"]["observed"]["p95_ms"],
     }, sort_keys=True))
     return 0

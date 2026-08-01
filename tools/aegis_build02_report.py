@@ -21,7 +21,8 @@ def main() -> int:
     benchmark = data["benchmark"]
     direct = benchmark["summary"]["in_process"]
     observed = benchmark["summary"]["observed"]
-    h6 = benchmark["h6_comparability"]
+    p50_shift = observed["p50_ms"] - direct["p50_ms"]
+    p95_shift = observed["p95_ms"] - direct["p95_ms"]
     concurrency_rows = "\n".join(
         "| {c} | {dp50} | {dp95} | {op50} | {op95} |".format(
             c=concurrency,
@@ -86,11 +87,19 @@ Overall in-process: p50 `{_ms(direct['p50_ms'])}` ms, p95 `{_ms(direct['p95_ms']
 p99 `{_ms(direct['p99_ms'])}` ms. Overall observed: p50 `{_ms(observed['p50_ms'])}` ms,
 p95 `{_ms(observed['p95_ms'])}` ms, p99 `{_ms(observed['p99_ms'])}` ms.
 
-**H6 comparability verdict: `{h6['verdict']}`.** The component p95 overhead ratio is
-`{h6['p95_component_overhead_ratio']:.3f}` against the registered `0.15` margin; the observed
-TIER_2A-labelled p95 is `{_ms(h6['observed_tier2a_label_p95_ms'])}` ms against the registered
-100 ms bound. This is a component dispatch benchmark: exceeding either bound is sufficient to
-reject v1/v2 comparability, while clearing them would not by itself establish H6.
+**Direct v1/v2 protocol comparability: `DOES_NOT_SURVIVE_EXECUTION_TREATMENT_CHANGE`.**
+The execution treatment changed from an in-process callable to a per-invocation observed child.
+The benchmark quantifies that change: p50 shifted by `{_ms(p50_shift)}` ms and p95 by
+`{_ms(p95_shift)}` ms. Reusing v1's in-process latency distribution for v2 would therefore mix
+different protocols; a governed re-baseline or explicit split is required.
+
+**H6 statistical status: `NOT_EVALUATED_BY_COMPONENT_BENCHMARK`.** This run does not model the
+full operation, and its tier names reproduce workload shape rather than actual tier backends.
+Accordingly it does not apply H6's total-operation ratio or TIER 2a bound.
+
+**Pre-audit interpretation correction.** The retained raw JSON's `h6_comparability` block
+compared its component ratio and TIER_2A-labelled rows to those registered bounds. The rows and
+summaries are valid; that inference is not, and is superseded here rather than silently erased.
 
 Therefore BUILD02 does not silently absorb the process boundary. Options remain exactly those
 in the brief: disclose and re-baseline, retain an explicitly split in-process H6 path, or amend
