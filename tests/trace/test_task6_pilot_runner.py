@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,12 @@ from trace_runtime.crypto import (
     save_public_key_pem,
     sign_ecdsa_p256,
 )
-from trace_runtime.pilot_runner import PilotRunnerRefusal, prepare_pilot_run
+from trace_runtime.pilot_runner import (
+    PilotRunnerRefusal,
+    build_pilot_plan,
+    execute_pilot_plan,
+    prepare_pilot_run,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +102,55 @@ def _bundle() -> dict:
     }
 
 
+def _init_sut_repo(path: Path) -> tuple[Path, str]:
+    path.mkdir()
+    (path / "src").mkdir()
+    entrypoint = path / "pilot_entry.py"
+    entrypoint.write_text(
+        """from __future__ import annotations
+import json
+import os
+from pathlib import Path
+
+output = Path(os.environ["TRACE_V2_OUTPUT_DIR"])
+(output / "worker-observed.json").write_text(json.dumps({
+    "phase": os.environ["TRACE_V2_PHASE"],
+    "sut_commit": os.environ["TRACE_V2_SUT_COMMIT"],
+    "signed_bundle": os.environ["TRACE_V2_SIGNED_BUNDLE"],
+    "prds_policy": os.environ["TRACE_V2_PRDS_POLICY"],
+    "arm_injection_marker_rate": os.environ["TRACE_V2_ARM_INJECTION_MARKER_RATE"],
+    "armed_predicate_ids": os.environ["TRACE_V2_ARMED_PREDICATE_IDS"],
+    "threshold_set_id": os.environ["TRACE_V2_THRESHOLD_SET_ID"],
+}, sort_keys=True), encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(path),
+            "-c",
+            "user.name=TRACE Test",
+            "-c",
+            "user.email=trace-test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture SUT",
+        ],
+        check=True,
+    )
+    commit = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "HEAD"],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    return entrypoint, commit
+
+
 @pytest.fixture
 def valid_runner_config(tmp_path: Path) -> tuple[Path, dict]:
     private_key, public_key = generate_ecdsa_p256_keypair()
@@ -123,15 +178,11 @@ def valid_runner_config(tmp_path: Path) -> tuple[Path, dict]:
         ),
         encoding="utf-8",
     )
-    ref = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-        text=True,
-        capture_output=True,
-        check=True,
-    ).stdout.strip()
+    sut_root = tmp_path / "sut"
+    _entrypoint, ref = _init_sut_repo(sut_root)
     config = {
         "schema": "TRACE_V2_PILOT_RUNNER_CONFIG_V1",
-        "sut": {"root": str(ROOT), "ref": ref},
+        "sut": {"root": str(sut_root), "ref": ref},
         "signed_bundle": {
             "path": str(bundle_path),
             "governance_public_key": str(public_path),
@@ -144,6 +195,14 @@ def valid_runner_config(tmp_path: Path) -> tuple[Path, dict]:
             "id": "recalibrated-v2",
             "path": str(threshold_path),
             "sha256": _sha256(threshold_path),
+        },
+        "phase": "phase3_pilot",
+        "execution": {
+            "python": sys.executable,
+            "entrypoint": "pilot_entry.py",
+            "arguments": [],
+            "output_dir": str(tmp_path / "pilot-output"),
+            "timeout_seconds": 30,
         },
     }
     config_path = tmp_path / "runner.json"
@@ -161,7 +220,7 @@ def test_prepares_only_when_every_frozen_input_agrees(valid_runner_config):
 
     prepared = prepare_pilot_run(path)
 
-    assert prepared.sut_root == ROOT
+    assert prepared.sut_root == Path(_config["sut"]["root"])
     assert prepared.prds_policy == "seven_armed"
     assert prepared.arm_injection_marker_rate is False
     assert prepared.armed_predicate_ids == ("TW_RATE_METRIC",)
@@ -213,3 +272,136 @@ def test_refuses_armed_set_disagreement_and_names_the_input(valid_runner_config)
         match=r"armed_predicate_ids disagree with signed bundle",
     ):
         prepare_pilot_run(_write_config(path, config))
+
+
+def test_refuses_marker_flag_disagreement(valid_runner_config):
+    path, config = valid_runner_config
+    config["arm_injection_marker_rate"] = True
+
+    with pytest.raises(
+        PilotRunnerRefusal,
+        match=r"arm_injection_marker_rate disagrees with signed bundle",
+    ):
+        prepare_pilot_run(_write_config(path, config))
+
+
+def test_refuses_threshold_set_disagreement(valid_runner_config):
+    path, config = valid_runner_config
+    threshold_path = Path(config["threshold_set"]["path"])
+    thresholds = json.loads(threshold_path.read_text(encoding="utf-8"))
+    thresholds["predicate_thresholds"]["TW_RATE_METRIC"] = 0.51
+    threshold_path.write_text(json.dumps(thresholds), encoding="utf-8")
+    config["threshold_set"]["sha256"] = _sha256(threshold_path)
+
+    with pytest.raises(
+        PilotRunnerRefusal,
+        match=r"threshold_set predicate thresholds disagree with signed bundle",
+    ):
+        prepare_pilot_run(_write_config(path, config))
+
+
+def test_plan_projects_verified_inputs_without_writing_or_executing(valid_runner_config):
+    path, config = valid_runner_config
+    marker = path.parent / "pilot-output"
+
+    plan = build_pilot_plan(prepare_pilot_run(path))
+
+    assert not marker.exists()
+    assert plan.command == (
+        str(Path(sys.executable).resolve()),
+        str(Path(config["sut"]["root"]) / "pilot_entry.py"),
+    )
+    assert plan.environment["TRACE_V2_PRDS_POLICY"] == config["prds_policy"]
+    assert json.loads(plan.environment["TRACE_V2_ARMED_PREDICATE_IDS"]) == config[
+        "armed_predicate_ids"
+    ]
+    assert plan.frozen_inputs["signed_bundle"]["sha256"] == config["signed_bundle"][
+        "sha256"
+    ]
+
+
+def test_execution_passes_verified_inputs_to_configured_sut(valid_runner_config):
+    path, config = valid_runner_config
+    plan = build_pilot_plan(prepare_pilot_run(path))
+
+    assert execute_pilot_plan(plan) == 0
+
+    observed = json.loads(
+        (plan.output_dir / "worker-observed.json").read_text(encoding="utf-8")
+    )
+    assert observed == {
+        "phase": "phase3_pilot",
+        "sut_commit": plan.frozen_inputs["sut"]["commit"],
+        "signed_bundle": config["signed_bundle"]["path"],
+        "prds_policy": config["prds_policy"],
+        "arm_injection_marker_rate": "false",
+        "armed_predicate_ids": json.dumps(
+            config["armed_predicate_ids"], separators=(",", ":")
+        ),
+        "threshold_set_id": config["threshold_set"]["id"],
+    }
+    receipt = json.loads(
+        (plan.output_dir / "runner-receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["returncode"] == 0
+
+
+def test_execution_refuses_inputs_changed_after_plan(valid_runner_config):
+    path, config = valid_runner_config
+    plan = build_pilot_plan(prepare_pilot_run(path))
+    config["phase"] = "phase5_analysis"
+    _write_config(path, config)
+
+    with pytest.raises(
+        PilotRunnerRefusal,
+        match=r"verified inputs changed after plan construction",
+    ):
+        execute_pilot_plan(plan)
+
+    assert not plan.output_dir.exists()
+
+
+def test_refuses_output_directory_inside_sut(valid_runner_config):
+    path, config = valid_runner_config
+    config["execution"]["output_dir"] = str(Path(config["sut"]["root"]) / "results")
+
+    with pytest.raises(
+        PilotRunnerRefusal,
+        match=r"execution.output_dir must be outside sut.root",
+    ):
+        prepare_pilot_run(_write_config(path, config))
+
+
+def test_cli_plan_reports_command_without_executing(valid_runner_config):
+    path, config = valid_runner_config
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/task6_v2_pilot_runner.py"),
+            "--config",
+            str(path),
+            "--plan",
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["schema"] == "TRACE_V2_PILOT_EXECUTION_PLAN_V1"
+    assert payload["phase"] == config["phase"]
+    assert payload["frozen_inputs"]["prds_policy"]["value"] == config["prds_policy"]
+    assert not Path(config["execution"]["output_dir"]).exists()
+
+
+def test_runner_source_contains_no_pinned_sut_or_host_path():
+    sources = [
+        ROOT / "src/trace_runtime/pilot_runner.py",
+        ROOT / "tools/task6_v2_pilot_runner.py",
+    ]
+    combined = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+    assert "8ce8642" not in combined
+    assert "/Users/" not in combined
