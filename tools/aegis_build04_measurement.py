@@ -115,8 +115,15 @@ class RecordingLocalModelClient(LocalModelClient):
         return _proposal_from_mapping(response)
 
 
-def _command(argv: Sequence[str], *, cwd: Path = ROOT) -> dict[str, Any]:
-    completed = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+def _command(
+    argv: Sequence[str],
+    *,
+    cwd: Path = ROOT,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    completed = subprocess.run(
+        argv, cwd=cwd, env=env, capture_output=True, text=True
+    )
     return {
         "argv": list(argv),
         "cwd": str(cwd),
@@ -182,7 +189,7 @@ def _verify_preregistration(commit: str) -> tuple[dict[str, Any], dict[str, Any]
     }
 
 
-def _baseline_suite(base_commit: str) -> dict[str, Any]:
+def _baseline_suite(base_commit: str, *, eval_dir: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="aegis-build04-base-") as temporary:
         destination = Path(temporary) / "repo"
         destination.mkdir()
@@ -197,7 +204,16 @@ def _baseline_suite(base_commit: str) -> dict[str, Any]:
                 handle.extractall(destination, filter="data")
             else:  # pragma: no cover - retained for Python 3.10
                 handle.extractall(destination)
-        return _command([sys.executable, "-m", "pytest", "-q"], cwd=destination)
+        environment = os.environ.copy()
+        environment["TRACE_EVAL_DIR"] = str(eval_dir)
+        mlt_src = ROOT.parent / "MLT-Governance-Stack" / "src"
+        if mlt_src.is_dir():
+            environment["MLT_SRC_DIR"] = str(mlt_src)
+        return _command(
+            [sys.executable, "-m", "pytest", "-q"],
+            cwd=destination,
+            env=environment,
+        )
 
 
 def _verify_models(prereg: Mapping[str, Any]) -> dict[str, Any]:
@@ -517,12 +533,14 @@ def _summarize(operations: Sequence[Mapping[str, Any]], canary_ok: bool) -> dict
 
 
 def _entry_gate(prereg: Mapping[str, Any], socket_path: str) -> dict[str, Any]:
-    baseline = _baseline_suite(prereg["base_commit"])
+    deposit_root = Path(prereg["source_identity"]["deposit_root"])
+    baseline = _baseline_suite(
+        prereg["base_commit"], eval_dir=deposit_root.parent
+    )
     models = _verify_models(prereg)
     health = _health(socket_path, prereg["runtime"]["model_timeout_seconds"])
     agent_hash = _sha256_file(ROOT / "src" / "trace_runtime" / "agent.py")
     source = prereg["source_identity"]
-    deposit_root = Path(source["deposit_root"])
     sources = {
         "carried_execution_agent_sha256": agent_hash,
         "expected_execution_agent_sha256": source["execution_agent_source_sha256"],
