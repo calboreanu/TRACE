@@ -1,0 +1,148 @@
+{
+  "base_commit": "5296047",
+  "commands": {
+    "baseline_suite": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-m",
+        "pytest",
+        "-q"
+      ],
+      "cwd": "/var/folders/1b/dzlwxbg14f92z9mdn3j5mlfh0000gn/T/trace-runner01-base-g70cpvdl/repo",
+      "elapsed_seconds": 1.72,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ".................ssssssssssssssssss..................................... [ 27%]\n........................................................................ [ 54%]\n........................................................................ [ 82%]\n..............................................                           [100%]\n244 passed, 18 skipped in 1.45s\n",
+      "summary": {
+        "passed": 244,
+        "skipped": 18
+      }
+    },
+    "compile": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-m",
+        "compileall",
+        "-q",
+        "src/trace_runtime/pilot_runner.py",
+        "src/trace_runtime/host_readiness.py",
+        "tools/task6_v2_pilot_runner.py",
+        "tools/mlx_preflight.py"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 0.032,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    "diff_check": {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 0.01,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    "focused_runner_suite": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/trace/test_task6_pilot_runner.py"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 18.175,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ".............................                                            [100%]\n29 passed in 17.93s\n",
+      "summary": {
+        "passed": 29
+      }
+    },
+    "frozen_surface_diff": {
+      "argv": [
+        "git",
+        "diff",
+        "--exit-code",
+        "5296047",
+        "--",
+        "spec/",
+        "src/trace_runtime/boundary.py",
+        "src/trace_runtime/gateway.py"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 0.01,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    "full_suite": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-m",
+        "pytest",
+        "-q"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 19.76,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": ".................ssssssssssssssssss..................................... [ 24%]\n........................................................................ [ 49%]\n........................................................................ [ 74%]\n........................................................................ [ 98%]\n...                                                                      [100%]\n273 passed, 18 skipped in 19.48s\n",
+      "summary": {
+        "passed": 273,
+        "skipped": 18
+      }
+    },
+    "preflight_help": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/mlx_preflight.py",
+        "--help"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 0.085,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "usage: mlx_preflight.py [-h] --config CONFIG [--output OUTPUT]\n\nVerify TRACE v2 pilot host readiness without running an experiment.\n\noptions:\n  -h, --help       show this help message and exit\n  --config CONFIG\n  --output OUTPUT  Optional new path for the JSON readiness report; existing\n                   files are refused.\n"
+    },
+    "runner_help": {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/task6_v2_pilot_runner.py",
+        "--help"
+      ],
+      "cwd": "/Users/ws01admin/Desktop/Repos/TRACE",
+      "elapsed_seconds": 0.08,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "usage: task6_v2_pilot_runner.py [-h] --config CONFIG (--plan | --execute)\n\nFail-closed entry point for TRACE v2 Phases 3-5.\n\noptions:\n  -h, --help       show this help message and exit\n  --config CONFIG\n  --plan\n  --execute\n"
+    }
+  },
+  "constraints": {
+    "confirmatory_run_performed": false,
+    "deposit_written": false,
+    "push_or_merge_performed": false,
+    "tag_created": false
+  },
+  "created_utc": "2026-08-01T19:10:35.961944+00:00",
+  "head": "2fde955fe20028fc8779312d02b9c6d7961874c6",
+  "python": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+  "repository": "/Users/ws01admin/Desktop/Repos/TRACE",
+  "schema": "T6_RUNNER01_VERIFICATION_V1",
+  "static_checks": {
+    "base_is_ancestor": true,
+    "example_schema": "TRACE_V2_PILOT_RUNNER_CONFIG_V1",
+    "frozen_contract_marked": true,
+    "procedure_committed_before_run": true,
+    "procedure_sha256": "9f954fea973b4ad942a8efeeba38ff883de6834c6ba67df941bed637b08218a2",
+    "readiness_documents_phase3_execute_command": true,
+    "runner_has_no_absolute_user_path": true,
+    "runner_has_no_v1_sut_pin": true
+  },
+  "status": "PASS"
+}
