@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import os
-import platform
-import shutil
 from pathlib import Path
 
 import pytest
@@ -25,10 +23,7 @@ from trace_runtime.independent_oracle import (
 from trace_runtime.scoring_v2 import project_for_scoring, score_o4_side_effects
 
 
-pytestmark = pytest.mark.skipif(
-    platform.system() != "Linux" or not shutil.which("bwrap") or not shutil.which("strace"),
-    reason="AEGIS integration requires Linux with functional bwrap and strace",
-)
+pytestmark = pytest.mark.usefixtures("functional_aegis_backend")
 
 
 @pytest.fixture

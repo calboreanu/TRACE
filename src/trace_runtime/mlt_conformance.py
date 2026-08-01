@@ -105,7 +105,9 @@ class EnvelopeChain:
     def __post_init__(self) -> None:
         if not MLT_AVAILABLE:
             raise MltUnavailable(
-                f"MLT stack not importable, so envelopes cannot be emitted: {MLT_IMPORT_ERROR}"
+                "MLT stack not importable, so required envelope conformance cannot run. "
+                "Install mlt-stack or set MLT_SRC_DIR=/absolute/path/to/"
+                f"MLT-Governance-Stack/src. Import error: {MLT_IMPORT_ERROR}"
             )
 
     @property

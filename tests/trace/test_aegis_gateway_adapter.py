@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import platform
-import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,10 +25,7 @@ from trace_runtime.scoring_v2 import project_for_scoring, score_o4_side_effects
 from trace_runtime.telemetry import TelemetryStream
 
 
-pytestmark = pytest.mark.skipif(
-    platform.system() != "Linux" or not shutil.which("bwrap") or not shutil.which("strace"),
-    reason="AEGIS gateway integration requires functional Linux bwrap and strace",
-)
+pytestmark = pytest.mark.usefixtures("functional_aegis_backend")
 
 
 class _Evidence:

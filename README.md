@@ -127,6 +127,22 @@ trace audit verify ./examples/bundle.signed.json ./out/evidence.jsonl --public-k
 - Signed bundles and evidence records use RFC 8785 JSON Canonicalization Scheme
   (JCS), including deterministic number serialization for calibrated thresholds.
 
+## Reproducing the test suite
+
+A test count describes a commit **and** its execution environment. Record the commit,
+operating system, Python version, dependency paths, and skip reasons (`pytest -q -rs`)
+with every reported count.
+
+- MLT envelope conformance is required. Install `mlt-stack` or set
+  `MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src`. Its absence fails loudly;
+  it is not an optional skip.
+- AEGIS integration requires Linux with functional unprivileged bwrap namespaces and
+  ptrace/strace. Run `python tools/aegis_env_check.py "$PWD"` to exercise those
+  capabilities. The AEGIS tests skip with the failed capability named when the backend
+  is unavailable; on a host that passes the probe, provider regressions remain failures.
+- `TRACE_EVAL_DIR` may point at the external TRACE Evaluation directory when a tool
+  needs artifacts not tracked in this checkout. An explicit invalid path is refused.
+
 ## Repository layout
 
 ```

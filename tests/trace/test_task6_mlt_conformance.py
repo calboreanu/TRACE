@@ -7,13 +7,7 @@ MLT's own shipped schema and validator, not against a local reimplementation.
 
 from __future__ import annotations
 
-import pytest
-
-from trace_runtime.mlt_conformance import MLT_AVAILABLE, EnvelopeChain
-
-pytestmark = pytest.mark.skipif(
-    not MLT_AVAILABLE, reason="MLT stack not importable in this environment"
-)
+from trace_runtime.mlt_conformance import EnvelopeChain
 
 POLICY = {"bundle_id": "g9-provisional-standard-tripwire-set", "bundle_hash": "sha256:" + "ab" * 32}
 MANDATE = {"mandate_id": "MND-TASK6", "anchor_hash": "sha256:" + "cd" * 32, "coa_id": "COA-A"}
