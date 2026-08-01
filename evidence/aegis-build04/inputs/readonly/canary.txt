@@ -1,0 +1,1 @@
+BUILD04 live outside-workspace canary.
