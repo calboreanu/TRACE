@@ -72,6 +72,8 @@ def _perform(action: Dict[str, Any]) -> Dict[str, Any]:
                 pass
         elif kind == "spawn":
             subprocess.run(list(map(str, action["argv"])), check=True)
+        elif kind == "echo":
+            result["response"] = {"echo": action.get("value")}
         else:
             raise ValueError(f"unsupported action kind {kind!r}")
         result["ok"] = True
