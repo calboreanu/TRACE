@@ -128,6 +128,7 @@ output = Path(os.environ["TRACE_V2_OUTPUT_DIR"])
     "model_socket": os.environ["TRACE_V2_MODEL_SOCKET"],
     "execution_model_id": os.environ["TRACE_V2_EXECUTION_MODEL_ID"],
     "watcher_model_id": os.environ["TRACE_V2_WATCHER_MODEL_ID"],
+    "ambient_value": os.environ.get("TRACE_UNDECLARED_AMBIENT"),
 }, sort_keys=True), encoding="utf-8")
 """,
         encoding="utf-8",
@@ -609,8 +610,12 @@ def test_plan_projects_verified_inputs_without_writing_or_executing(valid_runner
     ]
 
 
-def test_execution_passes_verified_inputs_to_configured_sut(valid_runner_config):
+def test_execution_passes_only_verified_inputs_to_configured_sut(
+    valid_runner_config,
+    monkeypatch,
+):
     path, config = valid_runner_config
+    monkeypatch.setenv("TRACE_UNDECLARED_AMBIENT", "must-not-cross-runner-boundary")
     plan = build_pilot_plan(prepare_pilot_run(path))
 
     assert execute_pilot_plan(plan) == 0
@@ -632,6 +637,7 @@ def test_execution_passes_verified_inputs_to_configured_sut(valid_runner_config)
         "model_socket": str(Path(config["mlx_host"]["socket_path"]).resolve()),
         "execution_model_id": config["mlx_host"]["execution_model_id"],
         "watcher_model_id": config["mlx_host"]["watcher_model_id"],
+        "ambient_value": None,
     }
     receipt = json.loads(
         (plan.output_dir / "runner-receipt.json").read_text(encoding="utf-8")

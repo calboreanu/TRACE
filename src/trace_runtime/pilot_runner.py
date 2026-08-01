@@ -752,7 +752,8 @@ def execute_pilot_plan(plan: PilotExecutionPlan) -> int:
         result = subprocess.run(
             list(plan.command),
             cwd=plan.cwd,
-            env={**os.environ, **plan.environment},
+            env=dict(plan.environment),
+            stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
             timeout=plan.timeout_seconds,
