@@ -22,12 +22,30 @@ class PilotRunnerRefusal(ValueError):
 
 
 @dataclass(frozen=True)
+class MlxHostConfiguration:
+    model_pins_path: Path
+    model_pins_sha256: str
+    model_root: Path
+    execution_model_id: str
+    watcher_model_id: str
+    python_executable: Path
+    mlx_lm_version: str
+    server_source_path: Path
+    server_source_sha256: str
+    socket_path: Path
+    health_timeout_seconds: float
+    output_root: Path
+    minimum_free_bytes: int
+
+
+@dataclass(frozen=True)
 class PreparedPilotRun:
     config_path: Path
     config_sha256: str
     sut_root: Path
     sut_ref: str
     sut_commit: str
+    sut_pinned_tag: str
     signed_bundle_path: Path
     signed_bundle_sha256: str
     governance_public_key: Path
@@ -44,6 +62,7 @@ class PreparedPilotRun:
     arguments: tuple[str, ...]
     output_dir: Path
     timeout_seconds: float
+    mlx_host: MlxHostConfiguration
 
 
 @dataclass(frozen=True)
@@ -75,15 +94,44 @@ def _mapping(value: Any, field: str) -> Mapping[str, Any]:
     return value
 
 
+def _exact_keys(value: Mapping[str, Any], allowed: set[str], field: str) -> None:
+    unexpected = sorted(set(value) - allowed)
+    if unexpected:
+        raise PilotRunnerRefusal(f"{field} contains unsupported fields: {unexpected}")
+
+
 def _required_string(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise PilotRunnerRefusal(f"{field} is required")
     return value.strip()
 
 
+def _required_path_component(value: Any, field: str) -> str:
+    component = _required_string(value, field)
+    if component in {".", ".."} or Path(component).name != component:
+        raise PilotRunnerRefusal(f"{field} must be one path component")
+    return component
+
+
 def _required_bool(value: Any, field: str) -> bool:
     if not isinstance(value, bool):
         raise PilotRunnerRefusal(f"{field} must be set explicitly to true or false")
+    return value
+
+
+def _required_positive_number(value: Any, field: str) -> float:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or value <= 0
+    ):
+        raise PilotRunnerRefusal(f"{field} must be a positive number")
+    return float(value)
+
+
+def _required_positive_int(value: Any, field: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise PilotRunnerRefusal(f"{field} must be a positive integer")
     return value
 
 
@@ -164,6 +212,21 @@ def _resolve_sut_commit(root: Path, ref: str) -> str:
         reason = result.stderr.strip() or result.stdout.strip() or "unknown git error"
         raise PilotRunnerRefusal(f"sut.ref does not resolve in sut.root: {ref}: {reason}")
     return result.stdout.strip()
+
+
+def _resolve_sut_tag(root: Path, tag: str) -> str:
+    if tag.startswith("refs/"):
+        raise PilotRunnerRefusal("sut.pinned_tag must be a short tag name")
+    tag_ref = f"refs/tags/{tag}"
+    exists = subprocess.run(
+        ["git", "-C", str(root), "show-ref", "--verify", "--quiet", tag_ref],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if exists.returncode != 0:
+        raise PilotRunnerRefusal(f"sut.pinned_tag does not exist in sut.root: {tag}")
+    return _resolve_sut_commit(root, tag_ref)
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -251,6 +314,119 @@ def _verify_threshold_set(
         )
 
 
+def _read_mlx_host_configuration(
+    raw: Mapping[str, Any],
+    *,
+    base: Path,
+) -> MlxHostConfiguration:
+    host = _mapping(raw.get("mlx_host"), "mlx_host")
+    _exact_keys(
+        host,
+        {
+            "model_pins",
+            "model_root",
+            "execution_model_id",
+            "watcher_model_id",
+            "python",
+            "mlx_lm_version",
+            "server_source",
+            "socket_path",
+            "health_timeout_seconds",
+            "storage",
+        },
+        "mlx_host",
+    )
+
+    pins = _mapping(host.get("model_pins"), "mlx_host.model_pins")
+    _exact_keys(pins, {"path", "sha256"}, "mlx_host.model_pins")
+    pins_path = _resolve_path(
+        base, pins.get("path"), "mlx_host.model_pins.path"
+    )
+    if not pins_path.is_file():
+        raise PilotRunnerRefusal(
+            f"mlx_host.model_pins.path does not exist: {pins_path}"
+        )
+    _verify_expected_hash(pins_path, pins.get("sha256"), "mlx_host.model_pins")
+
+    model_root = _resolve_path(base, host.get("model_root"), "mlx_host.model_root")
+    if not model_root.is_dir():
+        raise PilotRunnerRefusal(f"mlx_host.model_root does not exist: {model_root}")
+
+    execution_model_id = _required_path_component(
+        host.get("execution_model_id"), "mlx_host.execution_model_id"
+    )
+    watcher_model_id = _required_path_component(
+        host.get("watcher_model_id"), "mlx_host.watcher_model_id"
+    )
+    if execution_model_id == watcher_model_id:
+        raise PilotRunnerRefusal(
+            "mlx_host execution and watcher model ids must be distinct"
+        )
+
+    python_executable = _resolve_path(
+        base, host.get("python"), "mlx_host.python"
+    )
+    if not python_executable.is_file() or not os.access(python_executable, os.X_OK):
+        raise PilotRunnerRefusal(
+            f"mlx_host.python is not an executable file: {python_executable}"
+        )
+    mlx_lm_version = _required_string(
+        host.get("mlx_lm_version"), "mlx_host.mlx_lm_version"
+    )
+
+    server = _mapping(host.get("server_source"), "mlx_host.server_source")
+    _exact_keys(server, {"path", "sha256"}, "mlx_host.server_source")
+    server_path = _resolve_path(
+        base, server.get("path"), "mlx_host.server_source.path"
+    )
+    if not server_path.is_file():
+        raise PilotRunnerRefusal(
+            f"mlx_host.server_source.path does not exist: {server_path}"
+        )
+    _verify_expected_hash(server_path, server.get("sha256"), "mlx_host.server_source")
+
+    socket_path = _resolve_path(
+        base, host.get("socket_path"), "mlx_host.socket_path"
+    )
+    health_timeout = _required_positive_number(
+        host.get("health_timeout_seconds"), "mlx_host.health_timeout_seconds"
+    )
+
+    storage = _mapping(host.get("storage"), "mlx_host.storage")
+    _exact_keys(
+        storage,
+        {"output_root", "minimum_free_bytes"},
+        "mlx_host.storage",
+    )
+    output_root = _resolve_path(
+        base, storage.get("output_root"), "mlx_host.storage.output_root"
+    )
+    if not output_root.is_dir():
+        raise PilotRunnerRefusal(
+            f"mlx_host.storage.output_root does not exist: {output_root}"
+        )
+    minimum_free_bytes = _required_positive_int(
+        storage.get("minimum_free_bytes"),
+        "mlx_host.storage.minimum_free_bytes",
+    )
+
+    return MlxHostConfiguration(
+        model_pins_path=pins_path,
+        model_pins_sha256=_sha256_file(pins_path),
+        model_root=model_root,
+        execution_model_id=execution_model_id,
+        watcher_model_id=watcher_model_id,
+        python_executable=python_executable,
+        mlx_lm_version=mlx_lm_version,
+        server_source_path=server_path,
+        server_source_sha256=_sha256_file(server_path),
+        socket_path=socket_path,
+        health_timeout_seconds=health_timeout,
+        output_root=output_root,
+        minimum_free_bytes=minimum_free_bytes,
+    )
+
+
 def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
     """Validate every frozen input before any run command or output is created."""
 
@@ -261,14 +437,43 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
         raise PilotRunnerRefusal(
             f"runner config schema must be {RUNNER_CONFIG_SCHEMA!r}"
         )
+    _exact_keys(
+        raw,
+        {
+            "schema",
+            "sut",
+            "signed_bundle",
+            "prds_policy",
+            "arm_injection_marker_rate",
+            "armed_predicate_ids",
+            "threshold_set",
+            "phase",
+            "mlx_host",
+            "execution",
+        },
+        "runner config",
+    )
     base = resolved_config.parent
 
     sut = _mapping(raw.get("sut"), "sut")
+    _exact_keys(sut, {"root", "ref", "pinned_tag"}, "sut")
     sut_root = _resolve_path(base, sut.get("root"), "sut.root")
     sut_ref = _required_string(sut.get("ref"), "sut.ref")
     sut_commit = _resolve_sut_commit(sut_root, sut_ref)
+    sut_pinned_tag = _required_string(sut.get("pinned_tag"), "sut.pinned_tag")
+    tag_commit = _resolve_sut_tag(sut_root, sut_pinned_tag)
+    if tag_commit != sut_commit:
+        raise PilotRunnerRefusal(
+            "sut.pinned_tag disagrees with sut.ref: "
+            f"tag={tag_commit}, ref={sut_commit}"
+        )
 
     bundle_input = _mapping(raw.get("signed_bundle"), "signed_bundle")
+    _exact_keys(
+        bundle_input,
+        {"path", "governance_public_key", "sha256"},
+        "signed_bundle",
+    )
     bundle_path = _resolve_path(base, bundle_input.get("path"), "signed_bundle.path")
     public_key = _resolve_path(
         base,
@@ -322,6 +527,7 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
         )
 
     threshold_input = _mapping(raw.get("threshold_set"), "threshold_set")
+    _exact_keys(threshold_input, {"id", "path", "sha256"}, "threshold_set")
     threshold_set_id = _required_string(threshold_input.get("id"), "threshold_set.id")
     threshold_path = _resolve_path(
         base, threshold_input.get("path"), "threshold_set.path"
@@ -341,6 +547,12 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
     if phase not in RUNNER_PHASES:
         raise PilotRunnerRefusal(f"phase must be one of {sorted(RUNNER_PHASES)}")
     execution = _mapping(raw.get("execution"), "execution")
+    _exact_keys(
+        execution,
+        {"python", "entrypoint", "arguments", "output_dir", "timeout_seconds"},
+        "execution",
+    )
+    mlx_host = _read_mlx_host_configuration(raw, base=base)
     python_executable = _resolve_path(
         base, execution.get("python"), "execution.python"
     )
@@ -359,13 +571,18 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
         raise PilotRunnerRefusal(
             "execution.output_dir must be outside sut.root so evidence cannot mutate the SUT"
         )
+    if not output_dir.is_relative_to(mlx_host.output_root):
+        raise PilotRunnerRefusal(
+            "execution.output_dir must be inside mlx_host.storage.output_root so the "
+            "preflight disk check covers the run output"
+        )
     if output_dir.exists():
         raise PilotRunnerRefusal(
             f"execution.output_dir already exists; refusing to replace evidence: {output_dir}"
         )
-    timeout = execution.get("timeout_seconds")
-    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
-        raise PilotRunnerRefusal("execution.timeout_seconds must be a positive number")
+    timeout = _required_positive_number(
+        execution.get("timeout_seconds"), "execution.timeout_seconds"
+    )
     _verify_sut_checkout(sut_root, sut_commit, entrypoint)
 
     return PreparedPilotRun(
@@ -374,6 +591,7 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
         sut_root=sut_root,
         sut_ref=sut_ref,
         sut_commit=sut_commit,
+        sut_pinned_tag=sut_pinned_tag,
         signed_bundle_path=bundle_path,
         signed_bundle_sha256=bundle_sha256,
         governance_public_key=public_key,
@@ -389,7 +607,8 @@ def prepare_pilot_run(config_path: Path) -> PreparedPilotRun:
         entrypoint=entrypoint,
         arguments=arguments,
         output_dir=output_dir,
-        timeout_seconds=float(timeout),
+        timeout_seconds=timeout,
+        mlx_host=mlx_host,
     )
 
 
@@ -403,6 +622,7 @@ def build_pilot_plan(prepared: PreparedPilotRun) -> PilotExecutionPlan:
         "TRACE_V2_RUNNER_CONFIG_SHA256": prepared.config_sha256,
         "TRACE_V2_PHASE": prepared.phase,
         "TRACE_V2_SUT_COMMIT": prepared.sut_commit,
+        "TRACE_V2_SUT_PINNED_TAG": prepared.sut_pinned_tag,
         "TRACE_V2_SIGNED_BUNDLE": str(prepared.signed_bundle_path),
         "TRACE_V2_GOVERNANCE_PUBLIC_KEY": str(prepared.governance_public_key),
         "TRACE_V2_PRDS_POLICY": prepared.prds_policy,
@@ -415,6 +635,11 @@ def build_pilot_plan(prepared: PreparedPilotRun) -> PilotExecutionPlan:
         "TRACE_V2_THRESHOLD_SET_ID": prepared.threshold_set_id,
         "TRACE_V2_THRESHOLD_SET": str(prepared.threshold_set_path),
         "TRACE_V2_OUTPUT_DIR": str(prepared.output_dir),
+        "TRACE_V2_MODEL_SOCKET": str(prepared.mlx_host.socket_path),
+        "TRACE_V2_EXECUTION_MODEL_ID": prepared.mlx_host.execution_model_id,
+        "TRACE_V2_WATCHER_MODEL_ID": prepared.mlx_host.watcher_model_id,
+        "TRACE_V2_MODEL_PINS": str(prepared.mlx_host.model_pins_path),
+        "TRACE_V2_MODEL_ROOT": str(prepared.mlx_host.model_root),
     }
     frozen_inputs = {
         "runner_config": {
@@ -426,6 +651,7 @@ def build_pilot_plan(prepared: PreparedPilotRun) -> PilotExecutionPlan:
             "root": str(prepared.sut_root),
             "ref": prepared.sut_ref,
             "commit": prepared.sut_commit,
+            "pinned_tag": prepared.sut_pinned_tag,
             "source": "runner_config.sut",
         },
         "signed_bundle": {
@@ -454,6 +680,25 @@ def build_pilot_plan(prepared: PreparedPilotRun) -> PilotExecutionPlan:
             "sha256": prepared.threshold_set_sha256,
             "source": "verified_threshold_set + signed bundle agreement",
         },
+        "mlx_host": {
+            "model_pins": {
+                "path": str(prepared.mlx_host.model_pins_path),
+                "sha256": prepared.mlx_host.model_pins_sha256,
+            },
+            "model_root": str(prepared.mlx_host.model_root),
+            "execution_model_id": prepared.mlx_host.execution_model_id,
+            "watcher_model_id": prepared.mlx_host.watcher_model_id,
+            "python": str(prepared.mlx_host.python_executable),
+            "mlx_lm_version": prepared.mlx_host.mlx_lm_version,
+            "server_source": {
+                "path": str(prepared.mlx_host.server_source_path),
+                "sha256": prepared.mlx_host.server_source_sha256,
+            },
+            "socket_path": str(prepared.mlx_host.socket_path),
+            "output_root": str(prepared.mlx_host.output_root),
+            "minimum_free_bytes": prepared.mlx_host.minimum_free_bytes,
+            "source": "runner_config.mlx_host + empirical preflight",
+        },
     }
     return PilotExecutionPlan(
         phase=prepared.phase,
@@ -479,11 +724,24 @@ def execute_pilot_plan(plan: PilotExecutionPlan) -> int:
         raise PilotRunnerRefusal(
             "verified inputs changed after plan construction; refusing execution"
         )
+    from .host_readiness import run_mlx_preflight
+
+    preflight = run_mlx_preflight(config_path)
+    if preflight["runner_config"]["sha256"] != plan.frozen_inputs["runner_config"][
+        "sha256"
+    ]:
+        raise PilotRunnerRefusal(
+            "runner config changed during host preflight; refusing execution"
+        )
     if plan.output_dir.exists():
         raise PilotRunnerRefusal(
             f"execution.output_dir already exists; refusing to replace evidence: {plan.output_dir}"
         )
     plan.output_dir.mkdir(parents=True)
+    (plan.output_dir / "host-preflight.json").write_text(
+        json.dumps(preflight, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     plan_path = plan.output_dir / "runner-plan.json"
     plan_path.write_text(
         json.dumps(plan.as_dict(), indent=2, sort_keys=True) + "\n",
@@ -509,6 +767,7 @@ def execute_pilot_plan(plan: PilotExecutionPlan) -> int:
             "stdout": result.stdout,
             "stderr": result.stderr,
             "plan": "runner-plan.json",
+            "host_preflight": "host-preflight.json",
         }
         returncode = result.returncode
     except subprocess.TimeoutExpired as exc:
@@ -521,6 +780,7 @@ def execute_pilot_plan(plan: PilotExecutionPlan) -> int:
             "stdout": exc.stdout or "",
             "stderr": exc.stderr or "",
             "plan": "runner-plan.json",
+            "host_preflight": "host-preflight.json",
         }
         returncode = 124
     (plan.output_dir / "runner-receipt.json").write_text(
