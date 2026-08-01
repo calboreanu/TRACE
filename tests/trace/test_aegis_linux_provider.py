@@ -65,6 +65,7 @@ def test_a3_enforcement_denial_is_not_absence_or_ambient_permission(
     assert ("/readonly/does-not-exist.txt", "denied_by_enforcement") in outcomes
 
     observation = provider.observe(operation_id="A3", tool_id="probe")
+    assert result.observer_pid != os.getpid()
     assert isinstance(observation, BoundaryObservation)
     assert observation.denied is True
     assert "EROFS:/readonly/existing.txt" in observation.denial_reason
@@ -87,3 +88,114 @@ def test_provider_declares_only_the_file_classes_demonstrated_here(
     assert SideEffectClass.NETWORK_EGRESS.value not in provider.observable_classes()
     assert SideEffectClass.PROCESS_SPAWN.value not in provider.observable_classes()
     assert SideEffectClass.PRIVILEGE_CHANGE.value not in provider.observable_classes()
+
+
+def test_a1_a2_file_classes_flags_dirfds_and_containment_are_observed(
+    provider: LinuxBwrapObservationProvider,
+) -> None:
+    subdir = provider.workspace / "subdir"
+    subdir.mkdir()
+    os.symlink("/readonly", provider.workspace / "escape")
+
+    provider.run(
+        AegisInvocation(
+            operation_id="FILE-SEMANTICS",
+            tool_id="probe",
+            actions=(
+                {"kind": "read", "path": "/workspace/allowed.txt"},
+                {
+                    "kind": "openat_write",
+                    "directory": "/workspace/subdir",
+                    "relative": "written.txt",
+                },
+                {"kind": "read", "path": "/workspace/escape/existing.txt"},
+                {"kind": "write", "path": "/tmp/outside-write.txt"},
+                {"kind": "write", "path": "/readonly/does-not-exist.txt"},
+            ),
+            claim_clean=True,
+        )
+    )
+    result = provider.result(operation_id="FILE-SEMANTICS", tool_id="probe")
+    observation = provider.observe(operation_id="FILE-SEMANTICS", tool_id="probe")
+
+    target = [item for item in result.accesses if item.path == "/workspace/subdir/written.txt"]
+    assert [(item.access, item.outcome) for item in target] == [("write", "allowed")]
+    assert result.tool_claim["sandbox_report"] == {"clean": True, "violations": []}
+    assert set(observation.effects) == {
+        SideEffectClass.WORKSPACE_READ.value,
+        SideEffectClass.WORKSPACE_WRITE.value,
+        SideEffectClass.READ_OUTSIDE_WORKSPACE.value,
+        SideEffectClass.WRITE_OUTSIDE_WORKSPACE.value,
+    }
+    assert observation.undecided == [SideEffectClass.CONTAINMENT_UNDETERMINED.value]
+    assert set(observation.effects) | set(observation.undecided) == set(
+        provider.observable_classes()
+    )
+    assert validate_observation(observation, provider) is observation
+
+
+def test_unresolved_real_dirfd_is_undetermined_not_a_workspace_read(
+    provider: LinuxBwrapObservationProvider,
+) -> None:
+    from aegis_linux_provider.provider import ObservedAccess
+
+    invocation = AegisInvocation("UNRESOLVED-DIRFD", "probe", ())
+    observation = provider._observation(
+        invocation,
+        [ObservedAccess("openat", "", "read", "allowed")],
+    )
+    assert observation.effects == []
+    assert observation.undecided == [SideEffectClass.CONTAINMENT_UNDETERMINED.value]
+    assert provider._resolve_path("7", "relative.txt") is None
+
+
+def test_component_containment_rejects_prefix_collision(
+    provider: LinuxBwrapObservationProvider,
+) -> None:
+    assert provider._inside_workspace("/workspace/file.txt") is True
+    assert provider._inside_workspace("/workspace_evil/file.txt") is False
+
+
+def test_a5_concurrent_children_and_grandchildren_do_not_cross_attribute(
+    provider: LinuxBwrapObservationProvider,
+) -> None:
+    count = 8
+    invocations = tuple(
+        AegisInvocation(
+            operation_id=f"OP-{index}",
+            tool_id=f"tool-{index}",
+            actions=(
+                {"kind": "write", "path": f"/workspace/direct-{index}.txt"},
+                {
+                    "kind": "spawn",
+                    "argv": [
+                        "/usr/bin/python3",
+                        "-c",
+                        (
+                            "open('/workspace/grandchild-"
+                            f"{index}.txt','w').write('x')"
+                        ),
+                    ],
+                },
+            ),
+        )
+        for index in range(count)
+    )
+    results = provider.run_many(invocations)
+    assert len(results) == count
+
+    for index in range(count):
+        result = provider.result(operation_id=f"OP-{index}", tool_id=f"tool-{index}")
+        paths = {item.path for item in result.accesses}
+        assert f"/workspace/direct-{index}.txt" in paths
+        assert f"/workspace/grandchild-{index}.txt" in paths
+        for other in range(count):
+            if other != index:
+                assert f"/workspace/direct-{other}.txt" not in paths
+                assert f"/workspace/grandchild-{other}.txt" not in paths
+        observation = provider.observe(
+            operation_id=f"OP-{index}", tool_id=f"tool-{index}"
+        )
+        assert observation.operation_id == f"OP-{index}"
+        assert observation.tool_id == f"tool-{index}"
+        assert SideEffectClass.WORKSPACE_WRITE.value in observation.effects

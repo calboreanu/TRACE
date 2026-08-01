@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import errno
 import json
 import os
 import platform
@@ -11,13 +10,19 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from trace_runtime.boundary import BoundaryObservation
+from trace_runtime.boundary import (
+    BoundaryObservation,
+    ProviderContractViolation,
+    validate_observation,
+)
 from trace_runtime.independent_oracle import SideEffectClass
 
 
@@ -29,6 +34,9 @@ _RESULT_RE = re.compile(
     r'^(?P<return>-?\d+)(?:<[^>]*>)?(?:\s+(?P<errno>[A-Z][A-Z0-9_]+)\s+\(.*\))?$'
 )
 _DIRFD_PATH_RE = re.compile(r'<(?P<path>[^>]*)>')
+_CHILD_PID_RE = re.compile(
+    r'^(?:clone|clone3|fork|vfork)\(.*\)\s*=\s*(?P<pid>\d+)(?:\s|$)'
+)
 _WRITE_FLAGS = frozenset({"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"})
 _ENFORCEMENT_ERRNOS = frozenset({"EROFS", "ENETUNREACH"})
 _AMBIENT_PERMISSION_ERRNOS = frozenset({"EACCES", "EPERM"})
@@ -59,6 +67,7 @@ class AegisInvocationResult:
     tool_claim: Mapping[str, Any]
     accesses: Tuple[ObservedAccess, ...]
     trace_files: Tuple[Path, ...]
+    observer_pid: int
 
 
 class LinuxBwrapObservationProvider:
@@ -121,11 +130,89 @@ class LinuxBwrapObservationProvider:
                 raise LookupError(f"no AEGIS result for {operation_id}/{tool_id}") from exc
 
     def run(self, invocation: AegisInvocation) -> AegisInvocationResult:
+        """Ask the external observer process to execute and classify one invocation."""
         key = (invocation.operation_id, invocation.tool_id)
         with self._lock:
             if key in self._results:
                 raise ValueError(f"duplicate AEGIS invocation {key!r}")
 
+        root = Path(__file__).resolve().parent.parent
+        encoded = base64.urlsafe_b64encode(
+            json.dumps(list(invocation.actions), sort_keys=True).encode()
+        ).decode().rstrip("=")
+        command = [
+            sys.executable,
+            "-m",
+            "aegis_linux_provider.service",
+            "--workspace",
+            str(self.workspace),
+            "--readonly-root",
+            str(self.readonly_root),
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--operation-id",
+            invocation.operation_id,
+            "--tool-id",
+            invocation.tool_id,
+            "--actions",
+            encoded,
+        ]
+        if invocation.claim_clean:
+            command.append("--claim-clean")
+        env = dict(os.environ)
+        pythonpath = [str(root / "src"), str(root)]
+        if env.get("PYTHONPATH"):
+            pythonpath.append(env["PYTHONPATH"])
+        env["PYTHONPATH"] = os.pathsep.join(pythonpath)
+        completed = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip() or "no detail"
+            raise RuntimeError(f"AEGIS observer process failed: {detail}")
+        payload = self._last_json(completed.stdout)
+        if not payload:
+            raise RuntimeError("AEGIS observer process returned no wire observation")
+        if payload.get("observer") != self.IDENTITY:
+            raise ProviderContractViolation("AEGIS wire observer identity does not match registration")
+        if frozenset(payload.get("observable_classes") or ()) != self._OBSERVABLE:
+            raise ProviderContractViolation("AEGIS wire capability differs from preregistration")
+        if (payload.get("operation_id"), payload.get("tool_id")) != key:
+            raise ProviderContractViolation("AEGIS wire attribution differs from invocation")
+        wire_observation = payload["observation"]
+        observation = BoundaryObservation(
+            operation_id=str(payload["operation_id"]),
+            tool_id=str(payload["tool_id"]),
+            observer=str(payload["observer"]),
+            effects=list(wire_observation["effects"]),
+            undecided=list(wire_observation["undecided"]),
+            denied=bool(wire_observation["denied"]),
+            denial_reason=str(wire_observation["denial_reason"]),
+        )
+        validate_observation(observation, self)
+        result = AegisInvocationResult(
+            operation_id=observation.operation_id,
+            tool_id=observation.tool_id,
+            returncode=int(payload["returncode"]),
+            tool_claim=dict(payload["tool_claim"]),
+            accesses=tuple(ObservedAccess(**item) for item in payload["accesses"]),
+            trace_files=tuple(Path(item) for item in payload["trace_files"]),
+            observer_pid=int(payload["observer_pid"]),
+        )
+        with self._lock:
+            self._observations[key] = observation
+            self._results[key] = result
+        return result
+
+    def _run_local(self, invocation: AegisInvocation) -> AegisInvocationResult:
+        """Observer-process implementation. Public callers use ``run`` above."""
+
+        key = (invocation.operation_id, invocation.tool_id)
         run_dir = self.evidence_dir / self._safe_run_name(*key)
         run_dir.mkdir(mode=0o700)
         marker = uuid.uuid4().hex
@@ -151,6 +238,7 @@ class LinuxBwrapObservationProvider:
             tool_claim=tool_claim,
             accesses=tuple(accesses),
             trace_files=trace_files,
+            observer_pid=os.getpid(),
         )
         (run_dir / "provider-result.json").write_text(
             json.dumps(
@@ -160,6 +248,7 @@ class LinuxBwrapObservationProvider:
                     "observer": self.IDENTITY,
                     "observable_classes": sorted(self._OBSERVABLE),
                     "returncode": completed.returncode,
+                    "observer_pid": os.getpid(),
                     "tool_claim": tool_claim,
                     "accesses": [access.__dict__ for access in accesses],
                     "observation": {
@@ -184,6 +273,17 @@ class LinuxBwrapObservationProvider:
             self._results[key] = result
         return result
 
+    def run_many(
+        self, invocations: Sequence[AegisInvocation], *, max_workers: Optional[int] = None
+    ) -> Tuple[AegisInvocationResult, ...]:
+        """Run independent sandbox children concurrently without sharing trace files."""
+        if not invocations:
+            return ()
+        workers = max_workers or len(invocations)
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [executor.submit(self.run, invocation) for invocation in invocations]
+            return tuple(future.result() for future in futures)
+
     def _command(
         self,
         *,
@@ -197,7 +297,6 @@ class LinuxBwrapObservationProvider:
             "bwrap",
             "--die-with-parent",
             "--unshare-user",
-            "--unshare-pid",
             "--unshare-net",
             "--unshare-ipc",
             "--unshare-uts",
@@ -264,7 +363,7 @@ class LinuxBwrapObservationProvider:
             "4096",
             "-yy",
             "-e",
-            "trace=openat,write",
+            "trace=openat,write,process",
             "-o",
             str(trace_prefix),
             *bwrap,
@@ -274,11 +373,14 @@ class LinuxBwrapObservationProvider:
         self, trace_files: Sequence[Path], marker: str
     ) -> List[ObservedAccess]:
         marker_text = f"AEGIS_BEGIN:{marker}"
+        by_pid = {path.name.rsplit(".", 1)[-1]: path for path in trace_files}
+        selected_pid: Optional[str] = None
         selected: Optional[List[str]] = None
-        for path in trace_files:
+        for pid, path in by_pid.items():
             lines = path.read_text(errors="replace").splitlines()
             for index, line in enumerate(lines):
                 if marker_text in line:
+                    selected_pid = pid
                     selected = lines[index + 1 :]
                     break
             if selected is not None:
@@ -286,8 +388,26 @@ class LinuxBwrapObservationProvider:
         if selected is None:
             raise RuntimeError("AEGIS marker absent from provider-owned strace output")
 
+        # Descendants created after the marker are part of this invocation. Their own
+        # trace files contain no marker, so retain the PID tree instead of discarding the
+        # attribution information as AEGIS-PROBE-01 did.
+        observation_lines = list(selected)
+        pending = list(self._child_pids(selected))
+        seen = {selected_pid}
+        while pending:
+            pid = pending.pop(0)
+            if pid in seen:
+                continue
+            seen.add(pid)
+            child_path = by_pid.get(pid)
+            if child_path is None:
+                continue
+            child_lines = child_path.read_text(errors="replace").splitlines()
+            observation_lines.extend(child_lines)
+            pending.extend(self._child_pids(child_lines))
+
         accesses: List[ObservedAccess] = []
-        for line in selected:
+        for line in observation_lines:
             match = _OPENAT_RE.match(line)
             if not match:
                 continue
@@ -321,6 +441,13 @@ class LinuxBwrapObservationProvider:
             )
         return accesses
 
+    @staticmethod
+    def _child_pids(lines: Iterable[str]) -> Iterable[str]:
+        for line in lines:
+            match = _CHILD_PID_RE.match(line)
+            if match:
+                yield match.group("pid")
+
     def _observation(
         self, invocation: AegisInvocation, accesses: Iterable[ObservedAccess]
     ) -> BoundaryObservation:
@@ -328,7 +455,11 @@ class LinuxBwrapObservationProvider:
         undecided: List[str] = []
         denial_reasons: List[str] = []
         for access in accesses:
-            if access.outcome == "allowed" and access.path:
+            if access.outcome == "allowed" and not access.path:
+                self._append_once(
+                    undecided, SideEffectClass.CONTAINMENT_UNDETERMINED.value
+                )
+            elif access.outcome == "allowed" and access.path:
                 inside = self._inside_workspace(access.path)
                 effect = (
                     SideEffectClass.WORKSPACE_WRITE.value
