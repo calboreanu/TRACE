@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from trace_runtime import host_readiness
 from trace_runtime.bundle import compute_bundle_hash
 from trace_runtime.crypto import (
     b64e,
@@ -661,6 +662,31 @@ def test_execution_refuses_inputs_changed_after_plan(valid_runner_config):
         PilotRunnerRefusal,
         match=r"verified inputs changed after plan construction",
     ):
+        execute_pilot_plan(plan)
+
+    assert not plan.output_dir.exists()
+
+
+def test_execution_refuses_sut_changed_during_host_preflight(
+    valid_runner_config,
+    monkeypatch,
+):
+    path, config = valid_runner_config
+    plan = build_pilot_plan(prepare_pilot_run(path))
+    real_preflight = host_readiness.run_mlx_preflight
+
+    def mutate_after_preflight(config_path):
+        report = real_preflight(config_path)
+        entrypoint = Path(config["sut"]["root"]) / "pilot_entry.py"
+        entrypoint.write_text(
+            entrypoint.read_text(encoding="utf-8") + "\n# late mutation\n",
+            encoding="utf-8",
+        )
+        return report
+
+    monkeypatch.setattr(host_readiness, "run_mlx_preflight", mutate_after_preflight)
+
+    with pytest.raises(PilotRunnerRefusal, match=r"sut working tree has changes"):
         execute_pilot_plan(plan)
 
     assert not plan.output_dir.exists()

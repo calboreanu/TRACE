@@ -253,7 +253,7 @@ def _verify_sut_checkout(root: Path, commit: str, entrypoint: Path) -> None:
     dirty = _git(root, "status", "--porcelain")
     if dirty:
         raise PilotRunnerRefusal(
-            "sut working tree has tracked changes; refusing to run bytes that differ "
+            "sut working tree has changes; refusing to run bytes that differ "
             "from sut.ref"
         )
     if not entrypoint.is_file():
@@ -732,6 +732,11 @@ def execute_pilot_plan(plan: PilotExecutionPlan) -> int:
     ]:
         raise PilotRunnerRefusal(
             "runner config changed during host preflight; refusing execution"
+        )
+    final_plan = build_pilot_plan(prepare_pilot_run(config_path))
+    if final_plan.as_dict() != plan.as_dict():
+        raise PilotRunnerRefusal(
+            "verified inputs changed during host preflight; refusing execution"
         )
     if plan.output_dir.exists():
         raise PilotRunnerRefusal(
