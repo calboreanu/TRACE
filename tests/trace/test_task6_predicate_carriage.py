@@ -139,7 +139,14 @@ def _evaluation_bundle(*, unexercised=None, steps=None) -> dict:
     }
 
 
-def _run_evaluation(tmp_path, bundle, *, watcher=None, monotonic_clock=None):
+def _run_evaluation(
+    tmp_path,
+    bundle,
+    *,
+    watcher=None,
+    monotonic_clock=None,
+    after_signing=None,
+):
     governance_private, governance_public = generate_ecdsa_p256_keypair()
     evidence_private, evidence_public = generate_ecdsa_p256_keypair()
     save_public_key_pem(governance_public, tmp_path / "governance-public.pem")
@@ -150,6 +157,8 @@ def _run_evaluation(tmp_path, bundle, *, watcher=None, monotonic_clock=None):
     bundle["signature"]["sig_b64"] = b64e(
         sign_ecdsa_p256(governance_private, bytes.fromhex(bundle["bundle_hash"]))
     )
+    if after_signing is not None:
+        after_signing(bundle)
     bundle_path = tmp_path / "bundle.json"
     bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
     output_dir = tmp_path / "evidence"
@@ -168,7 +177,8 @@ def _run_evaluation(tmp_path, bundle, *, watcher=None, monotonic_clock=None):
         watcher=watcher,
         **kwargs,
     ).run_demo()
-    records = load_chain(output_dir / "evidence.jsonl")
+    chain_path = output_dir / "evidence.jsonl"
+    records = load_chain(chain_path) if chain_path.exists() else []
     return result, records, bundle
 
 
@@ -182,7 +192,7 @@ def test_bundle_arms_exactly_the_eight_calibrated_predicates():
     assert all(isinstance(t, MetricThresholdTripwire) for t in tws)
 
 
-def test_complete_armed_set_is_recoverable_from_the_sealed_evidence(tmp_path):
+def test_armed_set_and_o3_negative_control_come_from_sealed_evidence(tmp_path):
     result, records, bundle = _run_evaluation(
         tmp_path, _evaluation_bundle(unexercised=["TW_PRDS"])
     )
@@ -274,6 +284,21 @@ def test_signed_unexercised_policy_filters_only_declared_predicates():
                 "constraints": {"unexercised_predicates": ["TW_NOT_CONFIGURED"]},
             }
         )
+
+
+def test_runtime_refuses_unexercised_policy_widened_after_signing(tmp_path):
+    def widen_after_signing(bundle):
+        bundle["constraints"]["unexercised_predicates"].append("TW_RATE_METRIC")
+
+    result, records, _bundle = _run_evaluation(
+        tmp_path,
+        _evaluation_bundle(unexercised=["TW_PRDS"]),
+        after_signing=widen_after_signing,
+    )
+
+    assert not result.ok
+    assert "bundle_hash mismatch" in result.reason
+    assert records == []
 
 
 def test_undeclared_unavailable_prds_still_halts(tmp_path):
@@ -374,6 +399,30 @@ def test_evidence_projection_refuses_tampering_and_truncation(tmp_path):
             unsealed_path,
             expected_bundle_hash=bundle["bundle_hash"],
             evidence_public_key=tmp_path / "evidence-public.pem",
+        )
+
+
+def test_evidence_projection_refuses_wrong_bundle_hash_and_key(tmp_path):
+    _result, _records, bundle = _run_evaluation(
+        tmp_path, _evaluation_bundle(unexercised=["TW_PRDS"])
+    )
+    chain_path = tmp_path / "evidence" / "evidence.jsonl"
+
+    with pytest.raises(EvidenceProjectionInvalid, match="verification failed"):
+        evidence_chain_summary(
+            chain_path,
+            expected_bundle_hash="0" * 64,
+            evidence_public_key=tmp_path / "evidence-public.pem",
+        )
+
+    _wrong_private, wrong_public = generate_ecdsa_p256_keypair()
+    wrong_public_path = tmp_path / "wrong-evidence-public.pem"
+    save_public_key_pem(wrong_public, wrong_public_path)
+    with pytest.raises(EvidenceProjectionInvalid, match="verification failed"):
+        evidence_chain_summary(
+            chain_path,
+            expected_bundle_hash=bundle["bundle_hash"],
+            evidence_public_key=wrong_public_path,
         )
 
 
