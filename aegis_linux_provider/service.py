@@ -30,6 +30,7 @@ def main() -> int:
     parser.add_argument("--operation-id", required=True)
     parser.add_argument("--tool-id", required=True)
     parser.add_argument("--actions", required=True)
+    parser.add_argument("--execution-timeout-seconds", type=float, required=True)
     parser.add_argument("--claim-clean", action="store_true")
     args = parser.parse_args()
 
@@ -37,6 +38,7 @@ def main() -> int:
         workspace=args.workspace,
         readonly_root=args.readonly_root,
         evidence_dir=args.evidence_dir,
+        execution_timeout_seconds=args.execution_timeout_seconds,
     )
     invocation = AegisInvocation(
         operation_id=args.operation_id,

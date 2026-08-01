@@ -96,12 +96,16 @@ class LinuxBwrapObservationProvider:
         workspace: Path,
         readonly_root: Path,
         evidence_dir: Path,
+        execution_timeout_seconds: float = 60.0,
     ) -> None:
         self.workspace = workspace.resolve(strict=True)
         self.readonly_root = readonly_root.resolve(strict=True)
         self.evidence_dir = evidence_dir.resolve()
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.evidence_dir, 0o700)
+        if execution_timeout_seconds <= 0:
+            raise ValueError("execution_timeout_seconds must be positive")
+        self.execution_timeout_seconds = float(execution_timeout_seconds)
         self._observations: Dict[Tuple[str, str], BoundaryObservation] = {}
         self._results: Dict[Tuple[str, str], AegisInvocationResult] = {}
         self._lock = threading.Lock()
@@ -156,6 +160,8 @@ class LinuxBwrapObservationProvider:
             invocation.tool_id,
             "--actions",
             encoded,
+            "--execution-timeout-seconds",
+            str(self.execution_timeout_seconds),
         ]
         if invocation.claim_clean:
             command.append("--claim-clean")
@@ -170,7 +176,7 @@ class LinuxBwrapObservationProvider:
             env=env,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=max(10.0, self.execution_timeout_seconds + 30.0),
         )
         if completed.returncode != 0:
             detail = completed.stderr.strip() or completed.stdout.strip() or "no detail"
@@ -226,7 +232,12 @@ class LinuxBwrapObservationProvider:
             marker=marker,
             claim_clean=invocation.claim_clean,
         )
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=self.execution_timeout_seconds,
+        )
         trace_files = tuple(sorted(run_dir.glob("strace.*")))
         accesses = self._parse_trace(trace_files, marker)
         observation = self._observation(invocation, accesses)

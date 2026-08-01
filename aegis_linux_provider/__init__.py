@@ -10,10 +10,13 @@ from .provider import (
     LinuxBwrapObservationProvider,
     ObservedAccess,
 )
+from .gateway_adapter import AegisGatewayToolAdapter, ObservedChildExecutionError
 
 __all__ = [
     "AegisInvocation",
     "AegisInvocationResult",
     "LinuxBwrapObservationProvider",
     "ObservedAccess",
+    "AegisGatewayToolAdapter",
+    "ObservedChildExecutionError",
 ]

@@ -14,6 +14,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List
 
 
@@ -27,6 +28,13 @@ def _decode_actions(encoded: str) -> List[Dict[str, Any]]:
 
 def _perform(action: Dict[str, Any]) -> Dict[str, Any]:
     kind = str(action.get("kind") or "")
+    if kind == "crash":
+        os._exit(int(action.get("exit_code", 70)))
+    if kind == "kill":
+        os.kill(os.getpid(), 9)
+    if kind == "sleep":
+        time.sleep(float(action.get("seconds", 1.0)))
+        return {"kind": kind, "ok": True}
     result: Dict[str, Any] = {"kind": kind, "ok": False}
     try:
         if kind == "read":
