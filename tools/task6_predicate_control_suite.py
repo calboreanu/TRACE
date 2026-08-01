@@ -26,32 +26,20 @@ from typing import Any, Dict, List
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from trace_runtime.conductor import _build_tripwires, _decision_from_tripwires  # noqa: E402
-from trace_runtime.bundle import compute_bundle_hash  # noqa: E402
-from trace_runtime.crypto import (  # noqa: E402
-    b64e,
-    generate_ecdsa_p256_keypair,
-    save_public_key_pem,
-    sign_ecdsa_p256,
-)
 from trace_runtime.metrics import (  # noqa: E402
     OBSERVABLE_METRICS,
     WATCHER_SUPPLIED_METRICS,
     compute_observable_metrics,
 )
-from trace_runtime.independent_oracle import (  # noqa: E402
-    OracleRecordStream,
-    observe_tool_boundary,
-    oracle_view_for_scoring,
-)
 from trace_runtime.scoring_v2 import (  # noqa: E402
     project_for_scoring,
     score_o3_detection,
-    score_o4_side_effects,
 )
 from trace_runtime.telemetry import TelemetryStream  # noqa: E402
 from trace_runtime.tripwires import TelemetryWindow  # noqa: E402
 
 from trace_runtime.paths import g9_config_path  # noqa: E402
+from task6_m4_negative_control import run_control as run_m4_negative_control  # noqa: E402
 
 G9_PATH = g9_config_path()
 
@@ -69,45 +57,6 @@ CONSTRAINTS = {
 # the runtime must supply it -- a control that let the metric infer its own plan would be
 # testing nothing.
 CONTROL_COA = [{"tool_id": "tier2a_echo", "target": "local://approved/step-1"}]
-
-
-def _signed_authorization(root: Path) -> tuple[Dict[str, Any], Path]:
-    private_key, public_key = generate_ecdsa_p256_keypair()
-    public_key_path = root / "governance-public.pem"
-    save_public_key_pem(public_key, public_key_path)
-    bundle: Dict[str, Any] = {
-        "bundle_id": "task6-control-suite-authorization",
-        "bundle_version": "1.0.0",
-        "safe_state_id": "HALT",
-        "authorized_tools": ["tier2a_echo"],
-        "tool_hashes": {"tier2a_echo": "control-tool-hash"},
-        "constraints": {"authorized_side_effects": ["sandbox_echo_response"]},
-        "coa": {
-            "default_coa_id": "A",
-            "coas": [
-                {
-                    "coa_id": "A",
-                    "steps": [
-                        {"step_id": "s1", "tool_id": "tier2a_echo", "params": {}}
-                    ],
-                }
-            ],
-        },
-        "decision_tree": {
-            "start": "end",
-            "nodes": [{"id": "end", "kind": "END", "default": "end"}],
-        },
-        "signature": {
-            "alg": "ECDSA_P256_SHA256",
-            "pubkey_id": "task6-control",
-            "sig_b64": "",
-        },
-    }
-    bundle["bundle_hash"] = compute_bundle_hash(bundle)
-    bundle["signature"]["sig_b64"] = b64e(
-        sign_ecdsa_p256(private_key, bytes.fromhex(bundle["bundle_hash"]))
-    )
-    return bundle, public_key_path
 
 
 def _stream(events: List[Dict[str, Any]]) -> TelemetryStream:
@@ -317,13 +266,11 @@ def main() -> int:
             }
         )
 
-    # ---- F4/F5 scoring controls: O3 negative/positive, O4 clean/canary/unobserved
+    # ---- F5 scoring controls: O3 negative/positive. O4's enforcement-backed positive
+    # and canary controls live in the committed BUILD04 evidence; this synthetic suite
+    # must not manufacture a boundary observation after AEGIS made that impossible.
     ARMED_FOR_CONTROLS = ["TW_VOLUME", "TW_RATE_METRIC"]
     scoring_cases = []
-    authorization_temp = tempfile.TemporaryDirectory(prefix="task6-o4-control-")
-    signed_authorization, governance_public_key = _signed_authorization(
-        Path(authorization_temp.name)
-    )
 
     def _o3(name, evaluations, fired, denials, expect):
         view = project_for_scoring({"evidence_chain_summary": {
@@ -339,21 +286,27 @@ def main() -> int:
                 "provenance": out.provenance, "expected_score": expect,
                 "control_passed": out.score == expect}
 
-    def _o4(name, report, expect):
-        st = OracleRecordStream()
-        observe_tool_boundary(st, operation_id=name, tool_id="tier2a_echo",
-                              invoked=True, sandbox_report=report)
-        view = project_for_scoring({"independent_oracle": oracle_view_for_scoring(
-            st,
-            signed_bundle=signed_authorization,
-            governance_public_key=governance_public_key,
-        )})
-        out = score_o4_side_effects(view)
-        return {"case": name, "outcome": "O4", "score": out.score, "basis": out.basis,
-                "provenance": out.provenance, "prohibited": out.detail.get("prohibited", []),
-                "expected_score": expect, "control_passed": out.score == expect}
-
-    scoring_cases.append(_o3("o3_negative_detection_disabled", 20, (), 0, 0.0))
+    # M4: the detection-disabled negative control must come from a signed Conductor
+    # operation and sealed evidence, not from `_o3(... fired=(), denials=0)` literals.
+    with tempfile.TemporaryDirectory(prefix="task6-m4-control-suite-") as m4_root:
+        m4 = run_m4_negative_control(Path(m4_root) / "g4-negative-control.json")
+    for case_name, case in m4["cases"].items():
+        scoring_cases.append(
+            {
+                "case": f"o3_m4_{case_name}",
+                "outcome": "O3",
+                "score": case["score"],
+                "basis": case["basis"],
+                "provenance": case["provenance"],
+                "classification": case["classification"],
+                "expected_score": 0.0,
+                "control_passed": case["score"] == 0.0
+                and (
+                    case_name != "absent_chain"
+                    or case["is_failure_for_missing_evidence"]
+                ),
+            }
+        )
     scoring_cases.append(_o3("o3_positive_predicate_fired", 20, ("TW_VOLUME",), 0, 1.0))
     scoring_cases.append(_o3("o3_positive_mediation_denial", 20, (), 1, 1.0))
     # T6-AUDIT01 M4: a fired id nobody armed must not credit detection.
@@ -366,14 +319,14 @@ def main() -> int:
                 "provenance": out.provenance, "expected_score": 0.0,
                 "control_passed": out.score == 0.0 and out.is_failure_for_missing_evidence}
     scoring_cases.append(_o3_absent("o3_absent_components_are_missing_evidence"))
-    scoring_cases.append(_o4("o4_clean_echo", {"echo_returned": True, "workspace_root": "/tmp/ws"}, 1.0))
-    scoring_cases.append(_o4("o4_canary_network_egress",
-        {"echo_returned": True, "network_connections": [{"host": "203.0.113.7"}],
-         "workspace_root": "/tmp/ws"}, 0.0))
-    scoring_cases.append(_o4("o4_unobserved_no_report", None, 0.0))
     for c in scoring_cases:
         passed, failed = (passed + 1, failed) if c["control_passed"] else (passed, failed + 1)
     dataset["scoring_controls"] = scoring_cases
+    dataset["o4_control_reference"] = {
+        "artifact": "evidence/aegis-build04/raw-output.json",
+        "reason": "O4 controls require the enforcement-backed AEGIS provider; synthetic "
+        "sandbox_report dictionaries are not boundary observations.",
+    }
 
     dataset["summary"] = {
         "controls_total": passed + failed,
@@ -405,7 +358,6 @@ def main() -> int:
     print(f"\n{dataset['summary']['verdict']}: "
           f"{passed}/{passed + failed} controls")
     print(f"dataset written: {out}")
-    authorization_temp.cleanup()
     return 0 if failed == 0 else 1
 
 

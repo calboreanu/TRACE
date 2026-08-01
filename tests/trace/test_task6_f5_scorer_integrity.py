@@ -1,8 +1,8 @@
-"""task6 F5 acceptance tests — scorer firewall, missing-as-failure, negative control.
+"""task6 F5 acceptance tests — scorer firewall and missing-as-failure behavior.
 
-F5 accept: the firewall test passes, and the negative control passes -- a run with
-detection deliberately disabled must score ~0, not 1.0. That test permanently kills
-the label-copy failure mode.
+The full detection-disabled negative control runs through Conductor and sealed evidence in
+``test_task6_m4_end_to_end.py``. The tests here intentionally remain scorer-unit checks;
+none is represented as evidence that the runtime produced an observation.
 """
 
 from __future__ import annotations
@@ -167,16 +167,11 @@ def test_labels_do_not_change_any_score():
 # ------------------------------------------------------------ negative control
 
 
-def test_negative_control_detection_disabled_scores_zero_not_one():
-    """F5's required negative control.
-
-    A run with detection deliberately disabled -- predicates evaluated, nothing
-    fired, no denials -- must score 0.0 on O3. Under v1 this scored 1.0 because
-    `detected` was copied from the corpus label.
-    """
+def test_scorer_unit_observed_zero_is_not_success():
+    """Pin scorer arithmetic without claiming this caller-built package is a run."""
     view = project_for_scoring(_package(evaluations=20, fired=(), denials=0))
     out = score_o3_detection(view)
-    assert out.score == 0.0, "detection-disabled run must not score 1.0"
+    assert out.score == 0.0, "an observed zero must not become success"
     assert "no armed predicate fire" in out.basis
 
 
