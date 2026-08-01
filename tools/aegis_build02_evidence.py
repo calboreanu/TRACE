@@ -73,7 +73,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _baseline_test(repo: Path, destination: Path) -> dict[str, Any]:
-    destination.mkdir(parents=True)
+    destination.mkdir(parents=True, exist_ok=True)
     archive = subprocess.run(
         ["git", "archive", "--format=tar", BASELINE_COMMIT],
         cwd=repo,
@@ -82,7 +82,10 @@ def _baseline_test(repo: Path, destination: Path) -> dict[str, Any]:
     ).stdout
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as handle:
         # The archive comes from this repository's own immutable git object.
-        handle.extractall(destination)
+        if sys.version_info >= (3, 12):
+            handle.extractall(destination, filter="data")
+        else:  # pragma: no cover - retained for the project's Python 3.10 floor
+            handle.extractall(destination)
     return _command([sys.executable, "-m", "pytest", "-q"], cwd=destination)
 
 
@@ -344,11 +347,16 @@ def main() -> int:
     if output.exists():
         raise SystemExit(f"refusing to overwrite evidence: {output}")
 
-    with tempfile.TemporaryDirectory(prefix="aegis-build02-") as temporary:
-        temp = Path(temporary)
-        baseline = _baseline_test(repo, temp / "baseline")
+    # Discovery in the baseline commit is intentionally repository-relative. Extract it
+    # beside TRACE so its lattice-ws01 sibling remains discoverable, matching the live tree.
+    with tempfile.TemporaryDirectory(
+        prefix=".aegis-build02-baseline-", dir=repo.parent
+    ) as baseline_temporary:
+        baseline = _baseline_test(repo, Path(baseline_temporary))
         if baseline["returncode"] != 0 or "234 passed" not in baseline["stdout"]:
             raise SystemExit("entry baseline did not reproduce 234 passed / 0 skipped")
+    with tempfile.TemporaryDirectory(prefix="aegis-build02-") as temporary:
+        temp = Path(temporary)
         benchmark = _benchmark(temp / "benchmark")
 
     targeted = _command(
