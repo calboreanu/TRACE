@@ -106,13 +106,7 @@ DEPOSITED_G9 = {
     "ARI": 0.742018,
     "TMD": 0.759738,
 }
-from trace_runtime.paths import find_eval_dir
-
-_EVAL = find_eval_dir()
-CALIBRATION_DATASET = (
-    None if _EVAL is None
-    else _EVAL / "R1_revision_inputs_20260730/task6_v2_protocol/task6_calibration_dataset.json"
-)
+CALIBRATION_DATASET = Path(__file__).resolve().parents[2] / "task6_calibration_dataset.json"
 
 
 def _realized(vector: str, af: float, threshold: float, budget=None) -> float:
@@ -624,12 +618,10 @@ def test_manifestation_dataset_does_not_claim_chain_derived_o3():
 # --- the constants must match what will be deposited ------------------------------
 
 
-@pytest.mark.skipif(
-    not CALIBRATION_DATASET.exists(), reason="calibration dataset not present in this checkout"
-)
 def test_thresholds_match_the_deposited_dataset():
     """Audit finding 6: rounded copies of the thresholds can land on the other side of an
-    R2 band edge, giving a green suite over a failing deposit. Tie the constants to source."""
+    R2 band edge, giving a green suite over a failing deposit. Tie the constants to the
+    checkout-local source so a standalone clone runs this check without sibling discovery."""
     data = json.loads(CALIBRATION_DATASET.read_text())
     for metric, cmp_ in data["threshold_comparison"].items():
         assert RECALIBRATED[metric] == pytest.approx(cmp_["recalibrated"], abs=1e-9), metric
