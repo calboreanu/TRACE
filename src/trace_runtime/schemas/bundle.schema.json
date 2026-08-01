@@ -237,7 +237,8 @@
               "VOLUME",
               "DURATION",
               "ERROR_RATE",
-              "UNAUTHORIZED_TOOL_ATTEMPTS"
+              "UNAUTHORIZED_TOOL_ATTEMPTS",
+              "INJECTION_MARKER_RATE"
             ]
           },
           "operator": {

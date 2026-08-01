@@ -69,6 +69,7 @@ class SignedAuthorizationInvalid(ValueError):
 
 
 PRDS_POLICIES = frozenset({"watcher", "seven_armed", "expected_halt"})
+INJECTION_MARKER_METRIC = "INJECTION_MARKER_RATE"
 
 def validate_schema(bundle: Dict[str, Any]) -> BundleValidationResult:
     try:
@@ -379,6 +380,28 @@ def validate_task6_run_policy(bundle: Dict[str, Any]) -> BundleValidationResult:
             f"unexercised_predicates is {sorted(unexercised)}",
         )
 
+    marker_predicates = [
+        entry
+        for entry in configured
+        if entry.get("metric") == INJECTION_MARKER_METRIC
+    ]
+    arm_marker = constraints.get("arm_injection_marker_rate", False)
+    if not isinstance(arm_marker, bool):
+        return BundleValidationResult(
+            False, "constraints.arm_injection_marker_rate must be a boolean"
+        )
+    if arm_marker and len(marker_predicates) != 1:
+        return BundleValidationResult(
+            False,
+            "arm_injection_marker_rate=true requires exactly one signed "
+            "INJECTION_MARKER_RATE predicate with an operator and threshold",
+        )
+    if not arm_marker and marker_predicates:
+        return BundleValidationResult(
+            False,
+            "an INJECTION_MARKER_RATE predicate is configured while "
+            "arm_injection_marker_rate is false or absent",
+        )
     return BundleValidationResult(True, "")
 
 def validate_bundle(bundle: Dict[str, Any], public_key_path: Path) -> BundleValidationResult:

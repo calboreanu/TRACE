@@ -199,6 +199,9 @@ def _telemetry_window(
         elapsed_seconds=elapsed_seconds,
         dwell_seconds=dwell_seconds,
         approved_coa=approved_coa,
+        # Always observe the F2 marker branch. Arming remains a separate signed
+        # choice, guarded by arm_injection_marker_rate and a signed predicate.
+        include_injection_marker=True,
     )
     if watcher_metrics:
         # Watcher values are authoritative for the semantic metrics; they are not

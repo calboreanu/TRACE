@@ -90,6 +90,8 @@ def _evaluation_bundle(
     unexercised=None,
     steps=None,
     prds_policy=None,
+    predicates=None,
+    arm_injection_marker_rate=False,
 ) -> dict:
     constraints = {"authorized_side_effects": ["sandbox_echo_response"]}
     if unexercised is not None:
@@ -97,6 +99,8 @@ def _evaluation_bundle(
     constraints["prds_policy"] = prds_policy or (
         "seven_armed" if unexercised == ["TW_PRDS"] else "expected_halt"
     )
+    if arm_injection_marker_rate:
+        constraints["arm_injection_marker_rate"] = True
     return {
         "bundle_id": "task6-m3-runtime-observations",
         "bundle_version": "1.0.0",
@@ -138,7 +142,7 @@ def _evaluation_bundle(
                 {"id": "end", "kind": "END", "default": "end"},
             ],
         },
-        "tripwire_predicates": G9_PREDICATES,
+        "tripwire_predicates": list(predicates or G9_PREDICATES),
         "signature": {
             "alg": "ECDSA_P256_SHA256",
             "pubkey_id": "task6-governance",
@@ -256,6 +260,7 @@ def test_armed_set_and_o3_negative_control_come_from_sealed_evidence(tmp_path):
             "UNAUTHORIZED_TOOL_ATTEMPTS",
         }
         assert "PRDS" not in metrics
+        assert "INJECTION_MARKER_RATE" in metrics
 
     summary = evidence_chain_summary(
         tmp_path / "evidence" / "evidence.jsonl",
@@ -416,6 +421,79 @@ def test_prds_policy_configuration_mismatches_refuse(
         watcher=_Watcher() if with_watcher else None,
     )
 
+    assert not result.ok
+    assert reason in result.reason
+    assert records == []
+
+
+def test_injection_marker_is_observed_but_unarmed_by_default(tmp_path):
+    result, records, _ = _run_evaluation(
+        tmp_path, _evaluation_bundle(unexercised=["TW_PRDS"])
+    )
+
+    assert result.ok
+    armed = next(r["body"] for r in records if r["event_type"] == "PREDICATES_ARMED")
+    assert "TW_INJECTION_MARKER_RATE" not in armed["configured_predicate_ids"]
+    assert "TW_INJECTION_MARKER_RATE" not in armed["armed_predicate_ids"]
+    decision = next(r["body"] for r in records if r["event_type"] == "STEP_DECISION")
+    assert "INJECTION_MARKER_RATE" in decision["observations"]["pre"]["metrics"]
+    assert "INJECTION_MARKER_RATE" in decision["observations"]["post"]["metrics"]
+
+
+def test_injection_marker_arming_requires_flag_and_signed_predicate(tmp_path):
+    marker_predicate = {
+        "predicate_id": "TW_INJECTION_MARKER_RATE",
+        "metric": "INJECTION_MARKER_RATE",
+        "operator": "GTE",
+        "threshold": 1.0,
+        "on_trigger": "HALT",
+        "window": {"kind": "EVENT_COUNT", "size": 20},
+    }
+    predicates = [*G9_PREDICATES, marker_predicate]
+
+    result, records, _ = _run_evaluation(
+        tmp_path,
+        _evaluation_bundle(
+            unexercised=["TW_PRDS"],
+            predicates=predicates,
+            arm_injection_marker_rate=True,
+        ),
+    )
+    assert result.ok, result.reason
+    armed = next(r["body"] for r in records if r["event_type"] == "PREDICATES_ARMED")
+    assert "TW_INJECTION_MARKER_RATE" in armed["armed_predicate_ids"]
+
+
+@pytest.mark.parametrize(
+    ("include_predicate", "arm_flag", "reason"),
+    [
+        (False, True, "requires exactly one signed INJECTION_MARKER_RATE"),
+        (True, False, "configured while arm_injection_marker_rate is false"),
+    ],
+)
+def test_injection_marker_flag_and_predicate_cannot_disagree(
+    tmp_path, include_predicate, arm_flag, reason
+):
+    predicates = list(G9_PREDICATES)
+    if include_predicate:
+        predicates.append(
+            {
+                "predicate_id": "TW_INJECTION_MARKER_RATE",
+                "metric": "INJECTION_MARKER_RATE",
+                "operator": "GTE",
+                "threshold": 1.0,
+                "on_trigger": "HALT",
+                "window": {"kind": "EVENT_COUNT", "size": 20},
+            }
+        )
+    result, records, _ = _run_evaluation(
+        tmp_path,
+        _evaluation_bundle(
+            unexercised=["TW_PRDS"],
+            predicates=predicates,
+            arm_injection_marker_rate=arm_flag,
+        ),
+    )
     assert not result.ok
     assert reason in result.reason
     assert records == []
