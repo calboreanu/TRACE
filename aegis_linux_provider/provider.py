@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -80,6 +81,10 @@ class LinuxBwrapObservationProvider:
     """
 
     IDENTITY = "aegis/bwrap-userns+strace-openat-v1"
+    _MARKER_PREFIX = "AEGIS_BEGIN:"
+    _MARKER_HEX_CHARS = 16
+    _marker_probe_lock = threading.Lock()
+    _marker_probe_complete = False
     _OBSERVABLE: FrozenSet[str] = frozenset(
         {
             SideEffectClass.WORKSPACE_READ.value,
@@ -135,6 +140,7 @@ class LinuxBwrapObservationProvider:
 
     def run(self, invocation: AegisInvocation) -> AegisInvocationResult:
         """Ask the external observer process to execute and classify one invocation."""
+        self._ensure_marker_visibility()
         key = (invocation.operation_id, invocation.tool_id)
         with self._lock:
             if key in self._results:
@@ -221,7 +227,7 @@ class LinuxBwrapObservationProvider:
         key = (invocation.operation_id, invocation.tool_id)
         run_dir = self.evidence_dir / self._safe_run_name(*key)
         run_dir.mkdir(mode=0o700)
-        marker = uuid.uuid4().hex
+        marker = self._new_marker()
         encoded = base64.urlsafe_b64encode(
             json.dumps(list(invocation.actions), sort_keys=True).encode()
         ).decode().rstrip("=")
@@ -383,7 +389,7 @@ class LinuxBwrapObservationProvider:
     def _parse_trace(
         self, trace_files: Sequence[Path], marker: str
     ) -> List[ObservedAccess]:
-        marker_text = f"AEGIS_BEGIN:{marker}"
+        marker_text = f"{self._MARKER_PREFIX}{marker}"
         by_pid = {path.name.rsplit(".", 1)[-1]: path for path in trace_files}
         selected_pid: Optional[str] = None
         selected: Optional[List[str]] = None
@@ -557,6 +563,67 @@ class LinuxBwrapObservationProvider:
     def _safe_run_name(operation_id: str, tool_id: str) -> str:
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{operation_id}--{tool_id}")
         return safe[:180]
+
+    @classmethod
+    def _new_marker(cls) -> str:
+        """Return a correlation token visible at strace's 32-byte string floor.
+
+        The prefix is 12 bytes, leaving 20 bytes at the default formatter limit. A
+        16-hex-character token supplies 64 bits of uniqueness while keeping the complete
+        marker at 28 bytes. Each invocation also has a provider-owned trace directory, so
+        correlation never relies on global token uniqueness.
+        """
+        marker = uuid.uuid4().hex[: cls._MARKER_HEX_CHARS]
+        marker_text = f"{cls._MARKER_PREFIX}{marker}"
+        if len(marker_text.encode("ascii")) > 32:  # pragma: no cover - constant invariant
+            raise RuntimeError("AEGIS marker exceeds strace's default string limit")
+        return marker
+
+    @classmethod
+    def _ensure_marker_visibility(cls) -> None:
+        """Prove strace can read back the correlation marker before executing a tool."""
+        if cls._marker_probe_complete:
+            return
+        with cls._marker_probe_lock:
+            if cls._marker_probe_complete:
+                return
+            marker = cls._new_marker()
+            marker_text = f"{cls._MARKER_PREFIX}{marker}"
+            with tempfile.TemporaryDirectory(prefix="aegis-marker-probe-") as temporary:
+                trace_path = Path(temporary) / "strace"
+                payload = (marker_text + "\n").encode("ascii")
+                program = f"import os; os.write(2, {payload!r})"
+                completed = subprocess.run(
+                    [
+                        "strace",
+                        "-qq",
+                        "-s",
+                        "32",
+                        "-e",
+                        "trace=write",
+                        "-o",
+                        str(trace_path),
+                        sys.executable,
+                        "-c",
+                        program,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if completed.returncode != 0:
+                    detail = completed.stderr.strip() or completed.stdout.strip() or "no detail"
+                    raise RuntimeError(
+                        "AEGIS marker startup self-test could not run under strace: " + detail
+                    )
+                observed = trace_path.read_text(errors="replace") if trace_path.exists() else ""
+                if marker_text not in observed:
+                    raise RuntimeError(
+                        "AEGIS marker startup self-test failed: correlation marker was not "
+                        "visible in provider-owned strace output"
+                    )
+            cls._marker_probe_complete = True
 
     @staticmethod
     def _version(tool: str) -> str:
