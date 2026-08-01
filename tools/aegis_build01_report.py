@@ -55,6 +55,9 @@ Source head exercised: `{data['repo_head']}`.
   every row reports an empty `foreign_paths_seen` set.
 - Declared capability exactly equals the demonstrated set. Blind spots remain explicit:
   `{', '.join(data['a8_capability']['blind_spots'])}`.
+- **M-1 authority statement:** the validated signed bundle is the hard authorization gate.
+  The AEGIS provider path is independent defense-in-depth observation; it grants no authority,
+  expands no signed scope, and cannot make an unsigned or unauthorized operation permissible.
 
 ## Verification
 
