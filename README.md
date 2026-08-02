@@ -131,15 +131,37 @@ trace audit verify ./examples/bundle.signed.json ./out/evidence.jsonl --public-k
 
 A test count describes a commit **and** its execution environment. Record the commit,
 operating system, Python version, dependency paths, and skip reasons (`pytest -q -rs`)
-with every reported count.
+with every reported count. From a fresh checkout, create an isolated environment and
+install the declared verification dependencies before running pytest:
 
-- MLT envelope conformance is required. Install `mlt-stack` or set
-  `MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src`. Its absence fails loudly;
-  it is not an optional skip.
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pip install -r requirements-test.txt
+python -m pytest tests/ -q -p no:cacheprovider -rs
+```
+
+On Linux `aarch64`, TRACE constrains `cryptography` to `>=41,<47`: version 50.0.0
+installed on the verified Ubuntu 22.04 host but terminated with `SIGILL` during import.
+A fresh constrained resolve selected 46.0.7, which ran the real AEGIS preflight and full
+suite. Other platforms retain the existing `>=41` range. Widen the aarch64 range only
+with equivalent host evidence; a successful wheel installation is not an execution
+check.
+
+- MLT envelope conformance is required. `requirements-test.txt` declares the governed
+  sibling source checkout at `../MLT-Governance-Stack`; the stack is not available from
+  the default package index used by the verified fresh-clone environment. A differently
+  arranged replica can instead set
+  `MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src`. Absence fails loudly rather
+  than skipping, and the exception repeats the exact setup command.
 - AEGIS integration requires Linux with functional unprivileged bwrap namespaces and
   ptrace/strace. Run `python tools/aegis_env_check.py "$PWD"` to exercise those
   capabilities. The AEGIS tests skip with the failed capability named when the backend
   is unavailable; on a host that passes the probe, provider regressions remain failures.
+  bwrap releases without `--disable-userns` additionally require `libseccomp`; that
+  compatibility path is deliberately enabled only on the empirically verified Linux
+  `aarch64` ABI. Other architectures need a bwrap release with the native flag.
 - `TRACE_EVAL_DIR` may point at the external TRACE Evaluation directory when a tool
   needs artifacts not tracked in this checkout. An explicit invalid path is refused.
 

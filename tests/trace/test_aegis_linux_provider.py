@@ -199,6 +199,90 @@ def test_component_containment_rejects_prefix_collision(
     assert provider._inside_workspace("/workspace_evil/file.txt") is False
 
 
+def test_bwrap_security_feature_selection_is_explicit(
+    provider: LinuxBwrapObservationProvider, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    arguments = {
+        "trace_prefix": tmp_path / "trace",
+        "encoded_actions": "W10",
+        "marker": "0" * 16,
+        "claim_clean": False,
+    }
+
+    monkeypatch.setattr(provider, "_disable_userns_supported", True)
+    modern = provider._command(**arguments)
+    assert "--disable-userns" in modern
+    assert "--seccomp" not in modern
+
+    monkeypatch.setattr(provider, "_disable_userns_supported", False)
+    fallback = provider._command(**arguments, seccomp_fd=123)
+    assert "--disable-userns" not in fallback
+    assert fallback[fallback.index("--seccomp") + 1] == "123"
+    with pytest.raises(RuntimeError, match="without its user-namespace seccomp filter"):
+        provider._command(**arguments)
+
+
+def test_old_bwrap_fallback_fails_startup_when_filter_creation_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    readonly = tmp_path / "readonly"
+    workspace.mkdir()
+    readonly.mkdir()
+    monkeypatch.setattr(
+        LinuxBwrapObservationProvider,
+        "_check_tools",
+        staticmethod(lambda: "/usr/bin/bwrap"),
+    )
+    monkeypatch.setattr(
+        LinuxBwrapObservationProvider,
+        "_bwrap_supports_disable_userns",
+        staticmethod(lambda _bwrap: False),
+    )
+
+    def fail_filter() -> int:
+        raise RuntimeError("libseccomp unavailable")
+
+    monkeypatch.setattr(
+        LinuxBwrapObservationProvider,
+        "_create_userns_seccomp_fd",
+        staticmethod(fail_filter),
+    )
+    with pytest.raises(RuntimeError, match="secure old-bwrap fallback is unavailable"):
+        LinuxBwrapObservationProvider(
+            workspace=workspace,
+            readonly_root=readonly,
+            evidence_dir=tmp_path / "evidence",
+        )
+
+
+def test_old_bwrap_fallback_refuses_unverified_clone_abi(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    readonly = tmp_path / "readonly"
+    workspace.mkdir()
+    readonly.mkdir()
+    monkeypatch.setattr(
+        LinuxBwrapObservationProvider,
+        "_check_tools",
+        staticmethod(lambda: "/usr/bin/bwrap"),
+    )
+    monkeypatch.setattr(
+        LinuxBwrapObservationProvider,
+        "_bwrap_supports_disable_userns",
+        staticmethod(lambda _bwrap: False),
+    )
+    monkeypatch.setattr("aegis_linux_provider.provider.platform.machine", lambda: "s390x")
+
+    with pytest.raises(RuntimeError, match="not verified for architecture s390x"):
+        LinuxBwrapObservationProvider(
+            workspace=workspace,
+            readonly_root=readonly,
+            evidence_dir=tmp_path / "evidence",
+        )
+
+
 def test_a5_concurrent_children_and_grandchildren_do_not_cross_attribute(
     provider: LinuxBwrapObservationProvider,
 ) -> None:

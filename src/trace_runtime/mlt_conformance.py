@@ -60,12 +60,23 @@ if _MLT_SRC is not None and str(_MLT_SRC) not in sys.path:
     sys.path.insert(0, str(_MLT_SRC))
 
 try:  # pragma: no cover - environment dependent
+    from mlt import __version__ as MLT_VERSION
     from mlt.core.canonical import canonicalize
     from mlt.envelope import build_envelope, tool_payload, validate_envelope
+
+    try:
+        _mlt_version = tuple(int(part) for part in MLT_VERSION.split("."))
+    except (AttributeError, ValueError) as exc:
+        raise ImportError(f"MLT version is not numeric semver: {MLT_VERSION!r}") from exc
+    if not (tuple((1, 0, 5)) <= _mlt_version < tuple((2, 0, 0))):
+        raise ImportError(
+            f"MLT version {MLT_VERSION} is outside the required >=1.0.5,<2 range"
+        )
 
     MLT_AVAILABLE = True
     MLT_IMPORT_ERROR = ""
 except Exception as exc:  # pragma: no cover
+    MLT_VERSION = "unavailable"
     MLT_AVAILABLE = False
     MLT_IMPORT_ERROR = str(exc)
 
@@ -106,8 +117,10 @@ class EnvelopeChain:
         if not MLT_AVAILABLE:
             raise MltUnavailable(
                 "MLT stack not importable, so required envelope conformance cannot run. "
-                "Install mlt-stack or set MLT_SRC_DIR=/absolute/path/to/"
-                f"MLT-Governance-Stack/src. Import error: {MLT_IMPORT_ERROR}"
+                "Place the governed MLT-Governance-Stack source checkout beside TRACE, "
+                "then run `python -m pip install -r requirements-test.txt`; alternatively "
+                "set MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src. "
+                f"Import error: {MLT_IMPORT_ERROR}"
             )
 
     @property

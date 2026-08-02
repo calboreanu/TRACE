@@ -15,12 +15,13 @@ if str(SRC) not in sys.path:
 
 @pytest.fixture(scope="session")
 def functional_aegis_backend() -> None:
-    """Skip AEGIS integration only when its independent capability probe fails.
+    """Skip AEGIS integration only when a named host prerequisite is absent.
 
-    Binary presence is insufficient: bwrap may be installed while user namespaces are
-    disabled, and strace may be installed while ptrace is blocked. The probe exercises
-    both mechanisms independently of the provider implementation, so a provider defect
-    still reaches the tests as a failure on an adequate host.
+    Binary presence is insufficient. The probe constructs and executes the checked-out
+    provider's real strace+bwrap command, including its old-bwrap seccomp fallback. Exit
+    1 is reserved for missing prerequisites and produces a named skip; an attempted
+    mechanism failure exits 2 and fails collection instead of laundering a provider
+    regression into an unavailable-capability skip.
     """
     if platform.system() != "Linux":
         pytest.skip(f"AEGIS backend unavailable: requires Linux, found {platform.system()}")

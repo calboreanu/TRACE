@@ -7,6 +7,9 @@ MLT's own shipped schema and validator, not against a local reimplementation.
 
 from __future__ import annotations
 
+import pytest
+
+import trace_runtime.mlt_conformance as mlt_conformance
 from trace_runtime.mlt_conformance import EnvelopeChain
 
 POLICY = {"bundle_id": "g9-provisional-standard-tripwire-set", "bundle_hash": "sha256:" + "ab" * 32}
@@ -17,6 +20,18 @@ def _chain() -> EnvelopeChain:
     return EnvelopeChain(
         run_id="task6-v2-test", agent_id="task6-harness", policy_ref=POLICY, mandate_ref=MANDATE
     )
+
+
+def test_missing_mlt_names_the_declared_fresh_clone_setup(monkeypatch):
+    monkeypatch.setattr(mlt_conformance, "MLT_AVAILABLE", False)
+    monkeypatch.setattr(mlt_conformance, "MLT_IMPORT_ERROR", "test import failure")
+
+    with pytest.raises(mlt_conformance.MltUnavailable) as raised:
+        _chain()
+
+    message = str(raised.value)
+    assert "requirements-test.txt" in message
+    assert "MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src" in message
 
 
 def test_tool_call_emits_a_schema_valid_envelope():

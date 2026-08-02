@@ -11,12 +11,21 @@ requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
 authors = [{name="TRACE Authors"}]
 dependencies = [
-  "cryptography>=41.0.0",
+  # cryptography 50.0.0 installs on Ubuntu 22.04 aarch64 but executes an illegal
+  # instruction before AEGIS can report. A fresh constrained resolve selected and
+  # verified 46.0.7; keep this host on the demonstrated 46.x compatibility line.
+  "cryptography>=41.0.0,<47; platform_system == 'Linux' and platform_machine == 'aarch64'",
+  "cryptography>=41.0.0; platform_system != 'Linux' or platform_machine != 'aarch64'",
   "jsonschema>=4.0.0",
   "referencing>=0.30.0",
   "rfc8785>=0.1.4",
   "typer>=0.9.0",
   "rich>=13.0.0",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=9.0,<10",
 ]
 
 [project.scripts]

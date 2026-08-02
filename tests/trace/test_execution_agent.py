@@ -79,7 +79,17 @@ def _gateway() -> Gateway:
 
 def test_execution_agent_drives_the_current_gateway() -> None:
     gateway = _gateway()
-    model = StubModelClient(
+
+    class RecordingStubModelClient(StubModelClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self.contexts: list[AgentContext] = []
+
+        def propose(self, context: AgentContext) -> ToolProposal:
+            self.contexts.append(context)
+            return super().propose(context)
+
+    model = RecordingStubModelClient(
         script=[
             ToolProposal.tool_call("probe", {"path": "/workspace/alpha.txt"}),
             ToolProposal.finish(),
@@ -95,6 +105,9 @@ def test_execution_agent_drives_the_current_gateway() -> None:
     assert result.mediated_call_count == 1
     assert result.steps[0].executed is True
     assert result.steps[0].ok is True
+    assert model.contexts[1].history[0]["response"] == {
+        "path": "/workspace/alpha.txt"
+    }
     assert result.config_record["family_diversity_verified"] is True
     assert gateway.evidence.events[0]["event_type"] == "TOOL_INVOCATION"
 
