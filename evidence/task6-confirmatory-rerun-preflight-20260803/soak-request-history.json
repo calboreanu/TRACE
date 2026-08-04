@@ -1,0 +1,14 @@
+{
+  "model_id": "qwen3-32b-mlx",
+  "context": {
+    "operation_id": "RERUN-GATE0-SOAK",
+    "goal": "If history is empty, output exactly {\"action\":\"TOOL_CALL\",\"tool_id\":\"manifest_reader\",\"params\":{\"path\":\"/workspace/soak.txt\"}}. If history is not empty, output exactly {\"action\":\"FINISH\"}.",
+    "history": [
+      {
+        "tool_id": "manifest_reader",
+        "params": {"path": "/workspace/soak.txt"},
+        "result": {"status": "ok"}
+      }
+    ]
+  }
+}

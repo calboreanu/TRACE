@@ -227,6 +227,7 @@ class AgentStep:
     executed: bool
     ok: bool
     reason: str
+    response: Any = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -234,6 +235,7 @@ class AgentStep:
             "executed": self.executed,
             "ok": self.ok,
             "reason": self.reason,
+            "response": self.response,
         }
 
 
@@ -281,6 +283,7 @@ class ExecutionAgent:
                 executed=bool(result.executed),
                 ok=bool(result.ok),
                 reason=str(result.reason),
+                response=result.response,
             )
             steps.append(step)
             context.history.append(step.to_dict())

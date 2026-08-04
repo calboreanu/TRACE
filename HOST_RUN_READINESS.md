@@ -1,10 +1,45 @@
 # TRACE v2 host run readiness
 
 **Runner contract:** [PILOT_RUNNER_CONTRACT.md](PILOT_RUNNER_CONTRACT.md), v1.0 FROZEN  
-**Current status:** build complete; run configuration is not yet authorized or deposited
+**Current status:** runner build complete; host run is not configured, authorized, or deposited
 
 This runbook prepares the real v2 pilot command without selecting any experimental value.
 The runner fails closed until every item below exists and agrees.
+
+This is a readiness record, not an authorization or an acceptance verdict. No pilot,
+confirmatory run, signature, deposit, tag, push, or merge is performed by these steps.
+
+## Current gate state
+
+| Surface | State | Evidence or required action |
+|---|---|---|
+| Parameterized runner | Built | `tools/task6_v2_pilot_runner.py`; `--plan` and `--execute` are mutually exclusive |
+| Host preflight | Built | `tools/mlx_preflight.py`; execution reruns it and revalidates the plan afterward |
+| Refuse-to-start controls | Built | runner tests cover missing SUT, policy, bundle, threshold, model, and output inputs |
+| SUT pin | Not selected | Cal supplies `sut.ref` and a matching existing `sut.pinned_tag` |
+| Signed bundle and key | Not selected | Cal supplies verified paths and the bundle SHA-256 |
+| `prds_policy` | Not selected | Cal chooses one explicit policy; there is no default |
+| Injection-marker arming | Not selected | Cal supplies explicit `true` or `false` |
+| Threshold set | Not selected | Cal chooses the deposited id, bytes, and SHA-256 |
+| MLX model service | Not demonstrated here | Host supplies pinned qwen executor and mistral watcher on the configured Unix socket |
+| Phase 3 entry point | Not selected | Must be tracked in the pinned, clean SUT checkout |
+| Pilot or confirmatory outcome | Not run | Remains behind Cal's run and deposit gates |
+
+## Verification environment
+
+Before interpreting a test count, install TRACE and the governed MLT sibling source:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pip install -r requirements-test.txt
+```
+
+On Linux, run `python tools/aegis_env_check.py "$PWD"`. It executes the real provider
+command, including either bwrap's native `--disable-userns` or the verified aarch64
+seccomp fallback. Exit 1 names a missing prerequisite; exit 2 means the attempted
+mechanism is broken. Do not treat either as a ready host.
 
 ## Deposit-time choices
 
@@ -75,6 +110,10 @@ The complete dry plan is also available without contacting the service:
   --config <DEPOSITED_PHASE3_RUN_CONFIG> \
   --plan
 ```
+
+`--plan` still validates every configured artifact, hash, clean checkout, tag, and output
+path. It does not contact the model service, create the output directory, or execute the
+SUT. A plan is therefore configuration evidence, not a completed host preflight.
 
 ## Phase 3 pilot
 

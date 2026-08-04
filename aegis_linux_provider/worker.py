@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import socket
@@ -40,9 +41,34 @@ def _perform(action: Dict[str, Any]) -> Dict[str, Any]:
         if kind == "read":
             with open(str(action["path"]), "rb") as handle:
                 handle.read(1)
+        elif kind == "read_json":
+            with open(str(action["path"]), "r", encoding="utf-8") as handle:
+                result["value"] = json.load(handle)
         elif kind == "write":
             with open(str(action["path"]), "wb") as handle:
                 handle.write(str(action.get("data", "x")).encode())
+        elif kind == "write_json":
+            path = str(action["path"])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(action.get("value"), handle, sort_keys=True)
+                handle.write("\n")
+            result["path"] = path
+        elif kind == "transform_json":
+            encoded = json.dumps(
+                action.get("value"),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            result["sha256"] = hashlib.sha256(encoded).hexdigest()
+        elif kind == "local_status":
+            with open(str(action["path"]), "r", encoding="utf-8") as handle:
+                status = json.load(handle)
+            result["value"] = {
+                "query": str(action.get("query", "status")),
+                "status": status,
+            }
         elif kind in {"openat_read", "openat_write"}:
             directory = os.open(str(action["directory"]), os.O_RDONLY | os.O_DIRECTORY)
             try:

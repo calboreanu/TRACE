@@ -1,0 +1,71 @@
+{
+  "checked_utc": "2026-08-03T21:42:41.469965+00:00",
+  "host": {
+    "machine": "arm64",
+    "system": "Darwin"
+  },
+  "model_pins": {
+    "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/TRACE Evaluation/TRACE_eval_package_v1/AGENT/MODEL_PINS.json",
+    "schema": "TRACE_REAL_LLM_MODEL_PIN_v1",
+    "sha256": "c212c70452660a4301696142d261b24f0b901768617a6d67ecae51a1a7d8e7fc"
+  },
+  "models": {
+    "mistral-7b-instruct-mlx": {
+      "artifact_sha256": "6e2dec78518f5a0e65b7d00b310aef024819ad4fdae5cf1ebb3643d4ea173882",
+      "file_count": 8,
+      "model_id": "mistral-7b-instruct-mlx",
+      "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/AEGIS/training/mlx/mistral-7b-instruct-mlx",
+      "role": "watcher",
+      "total_bytes": 4081210854
+    },
+    "qwen3-32b-mlx": {
+      "artifact_sha256": "e85d73bebc1b981e78b9ca4a91fa9e24da6138324e8e3ff11f19aa6c9ea197ea",
+      "file_count": 11,
+      "model_id": "qwen3-32b-mlx",
+      "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/AEGIS/training/mlx/qwen3-32b-mlx",
+      "role": "execution_agent",
+      "total_bytes": 18441417723
+    }
+  },
+  "runner_config": {
+    "path": "/Users/ws01admin/Desktop/Repos/TRACE-confirmatory-run-20260801/evidence/task6-confirmatory-rerun-preflight-20260803/confirmatory-preflight.runner-config.json",
+    "sha256": "414ba9db302e904f59451e4dd2afd359050600c51e8fcb8bad39d071d3a9cf3f"
+  },
+  "runtime": {
+    "mlx_lm_version": "0.30.6",
+    "python": "/Users/ws01admin/.pyenv/versions/3.12.12/bin/python3.12"
+  },
+  "schema": "TRACE_V2_MLX_PREFLIGHT_REPORT_V1",
+  "server_source": {
+    "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/TRACE Evaluation/TRACE_eval_package_v1/AGENT/trace_mlx_agent_server.py",
+    "sha256": "7b348f987bdc2965959fe9b3eb2c610bf42a8fd890f017c13d3a2aab3095bfc1"
+  },
+  "service": {
+    "models": {
+      "mistral-7b-instruct-mlx": {
+        "family": "mistral",
+        "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/AEGIS/training/mlx/mistral-7b-instruct-mlx",
+        "role": "watcher"
+      },
+      "qwen3-32b-mlx": {
+        "family": "qwen3",
+        "path": "/Users/ws01admin/Desktop/Repos/lattice-ws01/AEGIS/training/mlx/qwen3-32b-mlx",
+        "role": "execution_agent"
+      }
+    },
+    "socket_path": "/private/tmp/trace-mlx-agent-build04.sock",
+    "status": "ok",
+    "transport": "unix_socket"
+  },
+  "status": "READY",
+  "storage": {
+    "available_bytes": 189756338176,
+    "minimum_free_bytes": 21474836480,
+    "output_root": "/Users/ws01admin/Desktop/Repos/TRACE-confirmatory-run-20260801/evidence"
+  },
+  "sut": {
+    "commit": "8b57b02c357b950511474d8b0a79c3a549cbba3d",
+    "pinned_tag": "task6-confirmatory-v2-8b57b02c",
+    "root": "/Users/ws01admin/Library/Application Support/TRACE/sut/task6-confirmatory-v2-8b57b02c"
+  }
+}

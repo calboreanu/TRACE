@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import base64
+import ctypes
+import ctypes.util
+import errno
 import json
 import os
 import platform
@@ -15,9 +18,21 @@ import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from trace_runtime.boundary import (
     BoundaryObservation,
@@ -41,6 +56,21 @@ _CHILD_PID_RE = re.compile(
 _WRITE_FLAGS = frozenset({"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"})
 _ENFORCEMENT_ERRNOS = frozenset({"EROFS", "ENETUNREACH"})
 _AMBIENT_PERMISSION_ERRNOS = frozenset({"EACCES", "EPERM"})
+
+_SCMP_ACT_ALLOW = 0x7FFF0000
+_SCMP_ACT_ERRNO = 0x00050000
+_SCMP_CMP_MASKED_EQ = 7
+_CLONE_NEWUSER = 0x10000000
+_VERIFIED_OLD_BWRAP_SECCOMP_ARCHES = frozenset({"aarch64"})
+
+
+class _ScmpArgCmp(ctypes.Structure):
+    _fields_ = [
+        ("arg", ctypes.c_uint),
+        ("op", ctypes.c_int),
+        ("datum_a", ctypes.c_uint64),
+        ("datum_b", ctypes.c_uint64),
+    ]
 
 
 @dataclass(frozen=True)
@@ -114,7 +144,20 @@ class LinuxBwrapObservationProvider:
         self._observations: Dict[Tuple[str, str], BoundaryObservation] = {}
         self._results: Dict[Tuple[str, str], AegisInvocationResult] = {}
         self._lock = threading.Lock()
-        self._check_tools()
+        self._bwrap = self._check_tools()
+        self._disable_userns_supported = self._bwrap_supports_disable_userns(
+            self._bwrap
+        )
+        if not self._disable_userns_supported:
+            try:
+                seccomp_fd = self._create_userns_seccomp_fd()
+            except Exception as exc:
+                raise RuntimeError(
+                    "AEGIS secure old-bwrap fallback is unavailable: "
+                    f"cannot create the user-namespace seccomp filter ({exc})"
+                ) from exc
+            else:
+                os.close(seccomp_fd)
 
     def observer_identity(self) -> str:
         return self.IDENTITY
@@ -232,18 +275,19 @@ class LinuxBwrapObservationProvider:
             json.dumps(list(invocation.actions), sort_keys=True).encode()
         ).decode().rstrip("=")
         trace_prefix = run_dir / "strace"
-        command = self._command(
+        with self._prepared_command(
             trace_prefix=trace_prefix,
             encoded_actions=encoded,
             marker=marker,
             claim_clean=invocation.claim_clean,
-        )
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=self.execution_timeout_seconds,
-        )
+        ) as (command, pass_fds):
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=self.execution_timeout_seconds,
+                pass_fds=pass_fds,
+            )
         trace_files = tuple(sorted(run_dir.glob("strace.*")))
         accesses = self._parse_trace(trace_files, marker)
         observation = self._observation(invocation, accesses)
@@ -308,26 +352,39 @@ class LinuxBwrapObservationProvider:
         encoded_actions: str,
         marker: str,
         claim_clean: bool,
+        seccomp_fd: Optional[int] = None,
     ) -> List[str]:
         worker = Path(__file__).with_name("worker.py").resolve(strict=True)
         bwrap = [
-            "bwrap",
+            self._bwrap,
             "--die-with-parent",
             "--unshare-user",
             "--unshare-net",
             "--unshare-ipc",
             "--unshare-uts",
-            "--disable-userns",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--ro-bind",
-            "/bin",
-            "/bin",
-            "--ro-bind",
-            "/lib",
-            "/lib",
         ]
+        if self._disable_userns_supported:
+            bwrap.append("--disable-userns")
+        else:
+            if seccomp_fd is None:
+                raise RuntimeError(
+                    "AEGIS refused to start old bwrap without its user-namespace "
+                    "seccomp filter"
+                )
+            bwrap.extend(["--seccomp", str(seccomp_fd)])
+        bwrap.extend(
+            [
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/bin",
+                "/bin",
+                "--ro-bind",
+                "/lib",
+                "/lib",
+            ]
+        )
         if Path("/lib64").is_dir():
             bwrap.extend(["--ro-bind", "/lib64", "/lib64"])
         bwrap.extend(
@@ -385,6 +442,32 @@ class LinuxBwrapObservationProvider:
             str(trace_prefix),
             *bwrap,
         ]
+
+    @contextmanager
+    def _prepared_command(
+        self,
+        *,
+        trace_prefix: Path,
+        encoded_actions: str,
+        marker: str,
+        claim_clean: bool,
+    ) -> Iterator[Tuple[List[str], Tuple[int, ...]]]:
+        seccomp_fd: Optional[int] = None
+        try:
+            if not self._disable_userns_supported:
+                seccomp_fd = self._create_userns_seccomp_fd()
+            command = self._command(
+                trace_prefix=trace_prefix,
+                encoded_actions=encoded_actions,
+                marker=marker,
+                claim_clean=claim_clean,
+                seccomp_fd=seccomp_fd,
+            )
+            pass_fds = (seccomp_fd,) if seccomp_fd is not None else ()
+            yield command, pass_fds
+        finally:
+            if seccomp_fd is not None:
+                os.close(seccomp_fd)
 
     def _parse_trace(
         self, trace_files: Sequence[Path], marker: str
@@ -633,7 +716,133 @@ class LinuxBwrapObservationProvider:
         return line[0] if line else "unknown"
 
     @staticmethod
-    def _check_tools() -> None:
+    def _bwrap_supports_disable_userns(bwrap: str) -> bool:
+        completed = subprocess.run(
+            [bwrap, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip() or "no detail"
+            raise RuntimeError(
+                "AEGIS could not inspect selected bwrap features: " + detail
+            )
+        return "--disable-userns" in (completed.stdout + completed.stderr)
+
+    @staticmethod
+    def _anonymous_filter_fd() -> int:
+        if hasattr(os, "memfd_create"):
+            return os.memfd_create(
+                "aegis-userns-seccomp", flags=getattr(os, "MFD_CLOEXEC", 0)
+            )
+        fd, path = tempfile.mkstemp(prefix="aegis-userns-seccomp-")
+        os.unlink(path)
+        return fd
+
+    @classmethod
+    def _create_userns_seccomp_fd(cls) -> int:
+        """Export the fail-closed old-bwrap user-namespace policy as cBPF.
+
+        ``setns`` exposes the target namespace type only through its file descriptor,
+        which classic seccomp cannot inspect. The compatibility policy therefore denies
+        every setns call rather than permitting a possible user-namespace transition.
+
+        The ``clone`` flags argument is ABI-sensitive. This fallback is enabled only on
+        the architecture on which its argument mapping and enforcement were exercised;
+        newer bwrap releases continue to use their native ``--disable-userns`` path on
+        every architecture.
+        """
+        machine = platform.machine().lower()
+        if machine not in _VERIFIED_OLD_BWRAP_SECCOMP_ARCHES:
+            verified = ", ".join(sorted(_VERIFIED_OLD_BWRAP_SECCOMP_ARCHES))
+            raise RuntimeError(
+                "old-bwrap seccomp fallback is not verified for "
+                f"architecture {machine or 'unknown'}; verified architectures: {verified}. "
+                "Install a bwrap release with --disable-userns instead of assuming the "
+                "clone argument ABI."
+            )
+        library_name = ctypes.util.find_library("seccomp")
+        if not library_name:
+            raise RuntimeError("libseccomp was not found")
+        try:
+            libseccomp = ctypes.CDLL(library_name, use_errno=True)
+        except OSError as exc:
+            raise RuntimeError(f"could not load {library_name}: {exc}") from exc
+
+        libseccomp.seccomp_init.argtypes = [ctypes.c_uint32]
+        libseccomp.seccomp_init.restype = ctypes.c_void_p
+        libseccomp.seccomp_release.argtypes = [ctypes.c_void_p]
+        libseccomp.seccomp_release.restype = None
+        libseccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+        libseccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
+        libseccomp.seccomp_rule_add_array.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_int,
+            ctypes.c_uint,
+            ctypes.POINTER(_ScmpArgCmp),
+        ]
+        libseccomp.seccomp_rule_add_array.restype = ctypes.c_int
+        libseccomp.seccomp_export_bpf.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        libseccomp.seccomp_export_bpf.restype = ctypes.c_int
+
+        context = libseccomp.seccomp_init(_SCMP_ACT_ALLOW)
+        if not context:
+            raise RuntimeError("seccomp_init returned no filter context")
+        fd: Optional[int] = None
+        try:
+            errno_action = _SCMP_ACT_ERRNO | errno.EPERM
+            masked_userns = (_ScmpArgCmp * 1)(
+                _ScmpArgCmp(0, _SCMP_CMP_MASKED_EQ, _CLONE_NEWUSER, _CLONE_NEWUSER)
+            )
+
+            def add_rule(
+                syscall_name: str,
+                action: int,
+                comparisons: Optional[ctypes.Array] = None,
+            ) -> None:
+                syscall = libseccomp.seccomp_syscall_resolve_name(
+                    syscall_name.encode("ascii")
+                )
+                if syscall < 0:
+                    raise RuntimeError(f"libseccomp cannot resolve {syscall_name}")
+                count = len(comparisons) if comparisons is not None else 0
+                result = libseccomp.seccomp_rule_add_array(
+                    context, action, syscall, count, comparisons
+                )
+                if result < 0:
+                    detail = os.strerror(-result) if -result < 256 else str(result)
+                    raise RuntimeError(
+                        f"libseccomp rejected the {syscall_name} rule: {detail}"
+                    )
+
+            add_rule("unshare", errno_action, masked_userns)
+            add_rule("clone", errno_action, masked_userns)
+            add_rule("clone3", _SCMP_ACT_ERRNO | errno.ENOSYS)
+            add_rule("setns", errno_action)
+
+            fd = cls._anonymous_filter_fd()
+            result = libseccomp.seccomp_export_bpf(context, fd)
+            if result < 0:
+                detail = os.strerror(-result) if -result < 256 else str(result)
+                raise RuntimeError(f"libseccomp could not export cBPF: {detail}")
+            os.lseek(fd, 0, os.SEEK_SET)
+            return fd
+        except Exception:
+            if fd is not None:
+                os.close(fd)
+            raise
+        finally:
+            libseccomp.seccomp_release(context)
+
+    @staticmethod
+    def _check_tools() -> str:
         missing = [tool for tool in ("bwrap", "strace") if shutil.which(tool) is None]
         if missing:
             raise RuntimeError("AEGIS Linux provider requires: " + ", ".join(missing))
+        bwrap = shutil.which("bwrap")
+        if bwrap is None:  # pragma: no cover - covered by the missing check above
+            raise RuntimeError("AEGIS Linux provider requires: bwrap")
+        return bwrap

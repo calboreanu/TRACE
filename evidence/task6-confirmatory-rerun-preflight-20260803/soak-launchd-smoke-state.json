@@ -1,0 +1,1 @@
+{"schema":"TRACE_RERUN_GATE0_SOAK_V1","status":"PASSED","detail":"continuous_comparable_load","started_utc":"2026-08-03T20:29:50Z","expected_duration_seconds":40,"expected_end_utc":"2026-08-03T20:30:30Z","completed_utc":"2026-08-03T20:30:41Z"}
