@@ -141,9 +141,12 @@ def _outcome_record(classification: str, outcome: Any) -> dict[str, Any]:
     }
 
 
-def run_control(output_path: Path) -> dict[str, Any]:
-    config_path = g9_config_path()
-    config = json.loads(config_path.read_text(encoding="utf-8"))
+def run_control(
+    output_path: Path, *, config_path: Path | None = None
+) -> dict[str, Any]:
+    """Run the control with the deposited G9 config or an explicit test fixture."""
+    selected_config_path = config_path if config_path is not None else g9_config_path()
+    config = json.loads(selected_config_path.read_text(encoding="utf-8"))
     calibrated_predicates = config.get("predicates")
     if not isinstance(calibrated_predicates, list) or len(calibrated_predicates) != 8:
         raise RuntimeError("G9 configuration must contain exactly eight predicates")
@@ -286,7 +289,7 @@ def run_control(output_path: Path) -> dict[str, Any]:
         document = {
             "control_id": "T6-REMEDIATION-02-G4",
             "configuration": {
-                "source": str(config_path),
+                "source": str(selected_config_path),
                 "configuration_id": config.get("configuration_id"),
                 "configured_predicate_count": len(predicates),
                 "active_predicate_count": len(active_ids),
@@ -305,8 +308,16 @@ def run_control(output_path: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help=(
+            "explicit eight-predicate configuration (defaults to the deposited "
+            "G9 evaluation configuration)"
+        ),
+    )
     args = parser.parse_args()
-    result = run_control(args.output)
+    result = run_control(args.output, config_path=args.config)
     print(json.dumps(result, indent=2))
     return 0 if result["verdict"] == "PASS" else 1
 
