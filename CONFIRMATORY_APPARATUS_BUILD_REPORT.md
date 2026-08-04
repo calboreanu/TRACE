@@ -1,3 +1,9 @@
+> **Status update (2026-08-04):** The status line below predates execution.
+> The apparatus described here was subsequently registered
+> (tag `task6-confirmatory-v2-8b57b02c`) and executed; the sealed run record
+> is at `evidence/task6-confirmatory-run-20260801/`. See `VALIDATION.md`.
+> Original report retained unchanged.
+
 # Confirmatory Study Apparatus Build Report
 
 Date: 2026-08-01  

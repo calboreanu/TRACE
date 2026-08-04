@@ -1,3 +1,8 @@
+> **Status update (2026-08-04):** The status line below predates execution.
+> A registered run was subsequently configured, authorized, and executed
+> (sealed record: `evidence/task6-confirmatory-run-20260801/`). The text
+> below is retained unchanged as the pre-run readiness procedure.
+
 # TRACE v2 host run readiness
 
 **Runner contract:** [PILOT_RUNNER_CONTRACT.md](PILOT_RUNNER_CONTRACT.md), v1.0 FROZEN  

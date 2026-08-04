@@ -1,3 +1,8 @@
+> **Status update (2026-08-04):** This build report predates registration and
+> execution. The apparatus was subsequently registered
+> (tag `task6-confirmatory-v2-8b57b02c`) and executed; see `VALIDATION.md`.
+> Original report retained unchanged.
+
 # CODEX RUN THROUGH batch build report
 
 Date: 2026-08-01  

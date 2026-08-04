@@ -1,3 +1,7 @@
+> **Status update (2026-08-04):** This reconciliation record predates the
+> registered study. For the registration, sealed run record, and outcomes, see
+> `VALIDATION.md`. Original record retained unchanged.
+
 # task6 Phase 1 implementation reconciliation
 
 **Record type:** factual reconciliation only  

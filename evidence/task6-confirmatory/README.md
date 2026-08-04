@@ -1,3 +1,15 @@
+> **Status update (2026-08-04):** The study registered in this directory was
+> executed. Registration artifacts are frozen as committed at
+> `8b57b02c357b950511474d8b0a79c3a549cbba3d` (tag
+> `task6-confirmatory-v2-8b57b02c`); the pre-registration blockers named
+> below were resolved by the signed scope manifest and released operator
+> parameters before launch. The sealed run record is at
+> `../task6-confirmatory-run-20260801/` (terminated by hardware on
+> 2026-08-03; result status MISSING_EVIDENCE), the post-seal analysis at
+> `../task6-run1-postseal-analysis-20260803/`, and the two-study index at
+> the repository root: `VALIDATION.md`. The text below is the pre-run
+> apparatus documentation, retained unchanged.
+
 # Task6 Confirmatory Apparatus
 
 Status: **DRAFT BUILT; NO STUDY EXECUTED**
