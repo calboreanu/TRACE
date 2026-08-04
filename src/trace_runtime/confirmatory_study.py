@@ -447,7 +447,7 @@ def validate_study_bindings(
     The injection-marker choice changes the configured predicate vocabulary, and
     the PRDS policy can make one configured predicate deliberately unexercised.
     The preregistration therefore freezes the derivation rule rather than silently
-    selecting either outcome while Cal's parameters are unset.
+    selecting either outcome while operator parameters are unset.
     """
 
     parameters = preregistration.get("operator_parameters")

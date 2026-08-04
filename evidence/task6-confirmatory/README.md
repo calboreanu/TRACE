@@ -8,14 +8,14 @@
 > 2026-08-03; result status MISSING_EVIDENCE), the post-seal analysis at
 > `../task6-run1-postseal-analysis-20260803/`, and the two-study index at
 > the repository root: `VALIDATION.md`. The text below is the pre-run
-> apparatus documentation, retained unchanged.
+> apparatus documentation, retained with first-name references neutralized to role terms (original wording preserved at tag task6-confirmatory-v2-8b57b02c).
 
 # Task6 Confirmatory Apparatus
 
 Status: **DRAFT BUILT; NO STUDY EXECUTED**
 
 This directory is the deterministic pre-run apparatus produced from the registered
-TRACE evaluation corpus. It is intentionally blocked on Cal's three choices and an
+TRACE evaluation corpus. It is intentionally blocked on the author's three choices and an
 unsigned scope manifest. No file in this directory is an empirical outcome.
 
 ## Resolved study
@@ -52,7 +52,7 @@ The scope manifest's canonical payload hash is
 It deliberately excludes the `signature` and `manifest_sha256` envelope fields;
 it is therefore not the same value as the file SHA-256 above.
 
-## Cal release sequence
+## Author release sequence
 
 1. Set `prds_policy`, `arm_injection_marker_rate`, and the exact threshold-set
    `{id,path,sha256}` in the preregistration. There is no default.

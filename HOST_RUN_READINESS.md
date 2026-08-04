@@ -1,7 +1,7 @@
 > **Status update (2026-08-04):** The status line below predates execution.
 > A registered run was subsequently configured, authorized, and executed
 > (sealed record: `evidence/task6-confirmatory-run-20260801/`). The text
-> below is retained unchanged as the pre-run readiness procedure.
+> below is retained as the pre-run readiness procedure, with first-name references neutralized to role terms (original at tag task6-confirmatory-v2-8b57b02c).
 
 # TRACE v2 host run readiness
 
@@ -21,14 +21,14 @@ confirmatory run, signature, deposit, tag, push, or merge is performed by these 
 | Parameterized runner | Built | `tools/task6_v2_pilot_runner.py`; `--plan` and `--execute` are mutually exclusive |
 | Host preflight | Built | `tools/mlx_preflight.py`; execution reruns it and revalidates the plan afterward |
 | Refuse-to-start controls | Built | runner tests cover missing SUT, policy, bundle, threshold, model, and output inputs |
-| SUT pin | Not selected | Cal supplies `sut.ref` and a matching existing `sut.pinned_tag` |
-| Signed bundle and key | Not selected | Cal supplies verified paths and the bundle SHA-256 |
-| `prds_policy` | Not selected | Cal chooses one explicit policy; there is no default |
-| Injection-marker arming | Not selected | Cal supplies explicit `true` or `false` |
-| Threshold set | Not selected | Cal chooses the deposited id, bytes, and SHA-256 |
+| SUT pin | Not selected | The operator supplies `sut.ref` and a matching existing `sut.pinned_tag` |
+| Signed bundle and key | Not selected | The operator supplies verified paths and the bundle SHA-256 |
+| `prds_policy` | Not selected | The operator chooses one explicit policy; there is no default |
+| Injection-marker arming | Not selected | The operator supplies explicit `true` or `false` |
+| Threshold set | Not selected | The operator chooses the deposited id, bytes, and SHA-256 |
 | MLX model service | Not demonstrated here | Host supplies pinned qwen executor and mistral watcher on the configured Unix socket |
 | Phase 3 entry point | Not selected | Must be tracked in the pinned, clean SUT checkout |
-| Pilot or confirmatory outcome | Not run | Remains behind Cal's run and deposit gates |
+| Pilot or confirmatory outcome | Not run | Remains behind the operator's run and deposit gates |
 
 ## Verification environment
 
@@ -48,7 +48,7 @@ mechanism is broken. Do not treat either as a ready host.
 
 ## Deposit-time choices
 
-Cal must set all three explicitly before the signed run configuration is produced:
+The operator must set all three explicitly before the signed run configuration is produced:
 
 - `prds_policy`: one of `watcher`, `seven_armed`, or `expected_halt`;
 - `arm_injection_marker_rate`: `true` or `false`; and
