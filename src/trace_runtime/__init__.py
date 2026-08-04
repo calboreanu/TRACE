@@ -5,7 +5,7 @@ This package intentionally exposes only a minimal, stable surface.
 
 from __future__ import annotations
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 from .conductor import Conductor
 from .gateway import Gateway, ToolManifest, ContainmentState
