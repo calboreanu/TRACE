@@ -1,0 +1,23 @@
+{
+  "private_key_storage": "external_ephemeral_not_recorded",
+  "public_keys": {
+    "evidence": {
+      "key_id": "task6-evidence-run-20260801",
+      "path": "run-public-keys/evidence-public.pem",
+      "pem_sha256": "ce30a8fc5015bec51d6c13b855d668921c9073567c5e521172762eed56e95499"
+    },
+    "governance": {
+      "key_id": "task6-governance-run-20260801",
+      "path": "run-public-keys/governance-public.pem",
+      "pem_sha256": "2cf612891bf8866bb2aff1a476af1c6b439584d2fa81643177489ac8cb229756"
+    },
+    "scope": {
+      "key_id": "task6-scope-run-20260801",
+      "path": "run-public-keys/scope-public.pem",
+      "pem_sha256": "c168af6325d09270c364aad0906896f8f145a6921dfa802392a4ad66cfff69e3"
+    }
+  },
+  "schema": "TRACE_CONFIRMATORY_RUN_INTERNAL_KEYS_V1",
+  "scope_manifest_sha256": "0a26680969dce1c87e2f70bb659efdfd9950b4b80ec589afddc864abcbcd1f61",
+  "signed_at_utc": "2026-08-02T01:18:03.728434+00:00"
+}
