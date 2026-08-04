@@ -17,7 +17,7 @@ from .bundle import (
 )
 from .crypto import generate_ecdsa_p256_keypair, save_private_key_pem, save_public_key_pem, sign_ecdsa_p256, b64e, load_private_key_pem
 from .evidence import load_chain, verify_chain, EvidenceSigner
-from .conductor import Conductor
+from .conductor import BundlePredicatesMissing, Conductor
 
 app = typer.Typer(help="TRACE runtime skeleton CLI")
 
@@ -169,6 +169,14 @@ def run(
     bundle: Path,
     out: Path = typer.Option(..., help="Output directory for evidence"),
     keys_dir: Path = typer.Option(Path("./keys"), help="Directory containing governance_public.pem and evidence_private.pem"),
+    allow_mvp_selftest: bool = typer.Option(
+        False,
+        "--allow-mvp-selftest",
+        help=(
+            "Use the built-in demo predicates for the Quickstart only. "
+            "Never enable this for evaluation or production runs."
+        ),
+    ),
 ):
     """
     Run a minimal demo operation (mock agent + mock tool).
@@ -179,12 +187,23 @@ def run(
     evidence_priv = keys_dir / "evidence_private.pem"
 
     signer = EvidenceSigner(key_id="evidence_demo", private_key_path=evidence_priv)
-    c = Conductor(bundle_path=bundle, governance_pubkey=gov_pub, evidence_signer=signer, out_dir=out)
-    rr = c.run_demo()
+    c = Conductor(
+        bundle_path=bundle,
+        governance_pubkey=gov_pub,
+        evidence_signer=signer,
+        out_dir=out,
+        allow_mvp_selftest_tripwires=allow_mvp_selftest,
+    )
+    try:
+        rr = c.run_demo()
+    except BundlePredicatesMissing as exc:
+        print(f"[red]Run refused: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
     if rr.ok:
         print(f"[green]Run completed. Evidence at {out / 'evidence.jsonl'}[/green]")
     else:
         print(f"[red]Run failed: {rr.reason}[/red]")
+        raise typer.Exit(code=1)
 
 audit_app = typer.Typer(help="Auditing tools")
 app.add_typer(audit_app, name="audit")
@@ -207,6 +226,7 @@ def audit_verify(bundle: Path, chain: Path, public_key: Path = typer.Option(Path
         print("[red]INTEGRITY_FAILURE[/red]")
         for w in warnings:
             print(f" - {w}")
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

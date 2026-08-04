@@ -302,6 +302,12 @@ class Conductor:
         if not vr.ok:
             return RunResult(False, f"bundle invalid: {vr.reason}")
         constraints = bundle.get("constraints") or {}
+        # Refuse an under-armed or malformed bundle before creating an evidence file.
+        # A configuration error is not an operation and must not leave an unsealed,
+        # apparently started chain behind.
+        tripwires = _build_tripwires(
+            bundle, allow_mvp_selftest=self.allow_mvp_selftest_tripwires
+        )
         prds_policy = constraints.get("prds_policy")
         if prds_policy == "watcher" and not self.watcher_supplied:
             return RunResult(
@@ -380,9 +386,6 @@ class Conductor:
             allowed_targets=allowed_targets,
         )
 
-        tripwires = _build_tripwires(
-            bundle, allow_mvp_selftest=self.allow_mvp_selftest_tripwires
-        )
         armed_predicate_ids = [str(t.tripwire_id) for t in tripwires]
         configured_entries = bundle.get("tripwire_predicates") or []
         configured_predicate_ids = [

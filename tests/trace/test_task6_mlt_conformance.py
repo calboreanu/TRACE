@@ -16,6 +16,23 @@ POLICY = {"bundle_id": "g9-provisional-standard-tripwire-set", "bundle_hash": "s
 MANDATE = {"mandate_id": "MND-TASK6", "anchor_hash": "sha256:" + "cd" * 32, "coa_id": "COA-A"}
 
 
+@pytest.fixture(autouse=True)
+def _require_mlt_for_conformance_tests(request):
+    """Keep the public core suite runnable while naming the external capability.
+
+    The missing-dependency contract is always tested. The behavioral conformance tests
+    run only when the governed MLT source is supplied explicitly or discovered beside
+    TRACE; production code still fails closed if envelope emission is requested without it.
+    """
+    if request.node.name == "test_missing_mlt_names_the_declared_fresh_clone_setup":
+        return
+    if not mlt_conformance.MLT_AVAILABLE:
+        pytest.skip(
+            "MLT conformance capability unavailable: set "
+            "MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src"
+        )
+
+
 def _chain() -> EnvelopeChain:
     return EnvelopeChain(
         run_id="task6-v2-test", agent_id="task6-harness", policy_ref=POLICY, mandate_ref=MANDATE
@@ -30,7 +47,7 @@ def test_missing_mlt_names_the_declared_fresh_clone_setup(monkeypatch):
         _chain()
 
     message = str(raised.value)
-    assert "requirements-test.txt" in message
+    assert "MLT-Governance-Stack" in message
     assert "MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src" in message
 
 

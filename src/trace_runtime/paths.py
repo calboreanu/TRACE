@@ -138,8 +138,8 @@ def find_mlt_src() -> Optional[Path]:
     for parent in here.parents:
         cands.append(parent / "MLT-Governance-Stack" / "src")
         cands.append(parent / "Repos" / "MLT-Governance-Stack" / "src")
-    cands.append(Path.home() / "Desktop" / "MLT-Governance-Stack" / "src")
     cands.append(Path.home() / "Desktop" / "Repos" / "MLT-Governance-Stack" / "src")
+    cands.append(Path.home() / "Desktop" / "MLT-Governance-Stack" / "src")
     for c in cands:
         try:
             if (c / _MLT_MARKER).exists():

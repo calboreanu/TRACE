@@ -32,6 +32,18 @@ def test_provenance_audit_covers_runtime_provider_and_callers():
     }.issubset(paths)
 
 
+def test_repository_has_no_copy_suffix_artifacts():
+    duplicates = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in ROOT.rglob("* 2.*")
+        if not any(
+            part == ".git" or part == "__pycache__" or part.startswith(".venv")
+            for part in path.parts
+        )
+    )
+    assert duplicates == [], f"remove accidental copy-suffix artifacts: {duplicates}"
+
+
 def test_provenance_audit_detects_hostile_caller_and_intermediate_taint(tmp_path):
     hostile = tmp_path / "hostile_runner.py"
     hostile.write_text(

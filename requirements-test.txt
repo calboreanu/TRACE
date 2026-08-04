@@ -1,7 +1,1 @@
-# MLT is a governed sibling source dependency and is not available from the default
-# package index used by the verified fresh-clone environment. Keep the source checkout
-# beside TRACE so this path resolves without embedding or reimplementing the stack.
-# TRACE rejects source outside the declared >=1.0.5,<2 compatibility range at import.
-../MLT-Governance-Stack
-
 pytest>=9.0,<10

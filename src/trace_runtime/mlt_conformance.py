@@ -118,8 +118,7 @@ class EnvelopeChain:
             raise MltUnavailable(
                 "MLT stack not importable, so required envelope conformance cannot run. "
                 "Place the governed MLT-Governance-Stack source checkout beside TRACE, "
-                "then run `python -m pip install -r requirements-test.txt`; alternatively "
-                "set MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src. "
+                "or set MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src. "
                 f"Import error: {MLT_IMPORT_ERROR}"
             )
 

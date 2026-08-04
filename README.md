@@ -91,6 +91,14 @@ Stubbed / future work (by design):
 
 ## Quickstart
 
+### 0) Install from the checkout
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+```
+
 ### 1) Generate keys
 
 ```bash
@@ -111,9 +119,15 @@ trace bundle sign ./examples/bundle.json ./keys/governance_private.pem --out ./e
 
 ### 3) Run the demo
 
+The generated bundle is deliberately a minimal Quickstart fixture rather than a
+calibrated deployment bundle. Enable the explicit demo-only predicate set:
+
 ```bash
-trace run ./examples/bundle.signed.json --out ./out --keys-dir ./keys
+trace run ./examples/bundle.signed.json --out ./out --keys-dir ./keys --allow-mvp-selftest
 ```
+
+`--allow-mvp-selftest` is refused by default and must never be used for an evaluation
+or production run. Those runs require signed `tripwire_predicates` in the bundle.
 
 ### 4) Verify evidence
 
@@ -138,7 +152,6 @@ install the declared verification dependencies before running pytest:
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[test]'
-python -m pip install -r requirements-test.txt
 python -m pytest tests/ -q -p no:cacheprovider -rs
 ```
 
@@ -149,12 +162,14 @@ suite. Other platforms retain the existing `>=41` range. Widen the aarch64 range
 with equivalent host evidence; a successful wheel installation is not an execution
 check.
 
-- MLT envelope conformance is required. `requirements-test.txt` declares the governed
-  sibling source checkout at `../MLT-Governance-Stack`; the stack is not available from
-  the default package index used by the verified fresh-clone environment. A differently
-  arranged replica can instead set
-  `MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src`. Absence fails loudly rather
-  than skipping, and the exception repeats the exact setup command.
+- The public core suite is self-contained. MLT envelope-conformance tests additionally
+  require the governed MLT source checkout, which is not distributed from the default
+  package index. Place it beside TRACE or set
+  `MLT_SRC_DIR=/absolute/path/to/MLT-Governance-Stack/src`. The conformance tests report
+  a named capability skip when it is absent; runtime envelope emission still fails
+  closed rather than silently degrading. To exercise this capability explicitly, run
+  `python -m pytest tests/trace/test_task6_mlt_conformance.py -q -rs` after setting the
+  environment variable. TRACE accepts MLT versions `>=1.0.5,<2`.
 - AEGIS integration requires Linux with functional unprivileged bwrap namespaces and
   ptrace/strace. Run `python tools/aegis_env_check.py "$PWD"` to exercise those
   capabilities. The AEGIS tests skip with the failed capability named when the backend
@@ -189,6 +204,11 @@ sealed run record, and post-seal analysis under `evidence/`. See
 [VALIDATION.md](VALIDATION.md) for the two-study index, the outcomes, and
 step-by-step verification instructions. Results of the two studies are
 never pooled.
+
+The evidence record intentionally preserves original host-local paths as execution
+provenance. Those paths are non-portable and may name private-key locations, but no
+private keys are tracked. See [AI_ASSISTANCE.md](AI_ASSISTANCE.md) for the repository's
+AI-assistance disclosure and validation responsibilities.
 
 ## License
 
