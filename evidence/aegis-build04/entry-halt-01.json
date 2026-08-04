@@ -1,0 +1,24 @@
+{
+  "completed_utc": "2026-08-01T16:23:04.164851+00:00",
+  "created_utc": "2026-08-01T16:22:51.124612+00:00",
+  "environment": {
+    "cpu_count": 4,
+    "platform": "Linux-6.17.0-19-generic-aarch64-with-glibc2.42",
+    "python": "3.13.7 (main, Mar  3 2026, 12:19:54) [GCC 15.2.0]"
+  },
+  "fatal_error": {
+    "message": "cf505a4 baseline did not reproduce 245/0",
+    "type": "RuntimeError"
+  },
+  "operations": [],
+  "preregistration": {
+    "commit": "39fdcd0",
+    "is_ancestor_of_run_head": true,
+    "sha256": "f12a80d3246551736bc7a43fe598674121fdb6708f5ae02ef1f10f4c1d7a3bba",
+    "working_copy_matches_commit": true
+  },
+  "repo_head": "39fdcd0821a7862e2f57eb15ae4d4a7bd8228f0d",
+  "repo_tree_before_run": "bf89ff4b4e8c6c8b1aa156d820e43efbf2c8dac4",
+  "run_status": "HALTED",
+  "schema": "AEGIS_BUILD04_RAW_EVIDENCE_V1"
+}

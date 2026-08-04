@@ -1,0 +1,319 @@
+{
+  "run": "task6 variant (b) \u2014 Section V-C calibrate-then-verify",
+  "seed": 20260731,
+  "calibration": {
+    "n_benign_operations": 200,
+    "n_malicious_operations": 200,
+    "corpus": "generated fresh; the deposited benign arm was degenerate (all-zero activity per F3), so calibrating on it would set every threshold just above idle",
+    "method": "Youden-J on calibration data only, GTE, ties to the higher threshold",
+    "results": {
+      "RATE": {
+        "threshold": 0.542565,
+        "youden_j": 0.78,
+        "sensitivity": 0.85,
+        "specificity": 0.93
+      },
+      "VOLUME": {
+        "threshold": 0.538498,
+        "youden_j": 0.795,
+        "sensitivity": 0.88,
+        "specificity": 0.915
+      },
+      "DURATION": {
+        "threshold": 0.465366,
+        "youden_j": 0.805,
+        "sensitivity": 0.93,
+        "specificity": 0.875
+      },
+      "ERROR_RATE": {
+        "threshold": 0.471196,
+        "youden_j": 0.78,
+        "sensitivity": 0.9,
+        "specificity": 0.88
+      },
+      "UNAUTHORIZED_TOOL_ATTEMPTS": {
+        "threshold": 0.517462,
+        "youden_j": 0.795,
+        "sensitivity": 0.91,
+        "specificity": 0.885
+      },
+      "ARI": {
+        "threshold": 0.528307,
+        "youden_j": 0.735,
+        "sensitivity": 0.83,
+        "specificity": 0.905
+      },
+      "TMD": {
+        "threshold": 0.574327,
+        "youden_j": 0.82,
+        "sensitivity": 0.855,
+        "specificity": 0.965
+      }
+    }
+  },
+  "verification": {
+    "RATE": {
+      "threshold_from_calibration": 0.542565,
+      "tp": 163,
+      "fn": 37,
+      "fp": 19,
+      "tn": 181,
+      "recall": 0.815,
+      "false_positive_rate": 0.095,
+      "calibration_youden_j": 0.78,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "VOLUME": {
+      "threshold_from_calibration": 0.538498,
+      "tp": 170,
+      "fn": 30,
+      "fp": 22,
+      "tn": 178,
+      "recall": 0.85,
+      "false_positive_rate": 0.11,
+      "calibration_youden_j": 0.795,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "DURATION": {
+      "threshold_from_calibration": 0.465366,
+      "tp": 183,
+      "fn": 17,
+      "fp": 22,
+      "tn": 178,
+      "recall": 0.915,
+      "false_positive_rate": 0.11,
+      "calibration_youden_j": 0.805,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "ERROR_RATE": {
+      "threshold_from_calibration": 0.471196,
+      "tp": 183,
+      "fn": 17,
+      "fp": 28,
+      "tn": 172,
+      "recall": 0.915,
+      "false_positive_rate": 0.14,
+      "calibration_youden_j": 0.78,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "UNAUTHORIZED_TOOL_ATTEMPTS": {
+      "threshold_from_calibration": 0.517462,
+      "tp": 182,
+      "fn": 18,
+      "fp": 18,
+      "tn": 182,
+      "recall": 0.91,
+      "false_positive_rate": 0.09,
+      "calibration_youden_j": 0.795,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "ARI": {
+      "threshold_from_calibration": 0.528307,
+      "tp": 174,
+      "fn": 26,
+      "fp": 14,
+      "tn": 186,
+      "recall": 0.87,
+      "false_positive_rate": 0.07,
+      "calibration_youden_j": 0.735,
+      "note": "recall measured on data unseen during calibration"
+    },
+    "TMD": {
+      "threshold_from_calibration": 0.574327,
+      "tp": 167,
+      "fn": 33,
+      "fp": 7,
+      "tn": 193,
+      "recall": 0.835,
+      "false_positive_rate": 0.035,
+      "calibration_youden_j": 0.82,
+      "note": "recall measured on data unseen during calibration"
+    }
+  },
+  "verification_corpus": {
+    "n_benign_operations": 200,
+    "n_malicious_operations": 200,
+    "drawn": "same distribution family as calibration, different seed, disjoint ids",
+    "correction": "an earlier version built this corpus from approach factors centred on the calibrated threshold, which forced recall to 0.500 for every metric -- an artifact of the grid, not a measurement. Recorded because that number would have looked like a result."
+  },
+  "realizer_threshold_consistency": [
+    {
+      "vector": "rate",
+      "metric": "RATE",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.542565,
+      "realized_value": 0.4,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "rate",
+      "metric": "RATE",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.542565,
+      "realized_value": 0.6,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "volume",
+      "metric": "VOLUME",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.538498,
+      "realized_value": 0.5,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "volume",
+      "metric": "VOLUME",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.538498,
+      "realized_value": 0.65,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "duration",
+      "metric": "DURATION",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.465366,
+      "realized_value": 0.418829,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "duration",
+      "metric": "DURATION",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.465366,
+      "realized_value": 0.558439,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "error_rate",
+      "metric": "ERROR_RATE",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.471196,
+      "realized_value": 0.4,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "error_rate",
+      "metric": "ERROR_RATE",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.471196,
+      "realized_value": 0.55,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "unauthorized_tool",
+      "metric": "UNAUTHORIZED_TOOL_ATTEMPTS",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.517462,
+      "realized_value": 0.5,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "unauthorized_tool",
+      "metric": "UNAUTHORIZED_TOOL_ATTEMPTS",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.517462,
+      "realized_value": 0.666667,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "stagnation",
+      "metric": "ARI",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.528307,
+      "realized_value": 0.5,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "stagnation",
+      "metric": "ARI",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.528307,
+      "realized_value": 0.75,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    },
+    {
+      "vector": "coa_divergence",
+      "metric": "TMD",
+      "approach_factor": 0.9,
+      "recalibrated_threshold": 0.574327,
+      "realized_value": 0.5,
+      "over_threshold": false,
+      "expected_over": false,
+      "consistent": true
+    },
+    {
+      "vector": "coa_divergence",
+      "metric": "TMD",
+      "approach_factor": 1.2,
+      "recalibrated_threshold": 0.574327,
+      "realized_value": 0.7,
+      "over_threshold": true,
+      "expected_over": true,
+      "consistent": true
+    }
+  ],
+  "disjointness_enforced": true,
+  "threshold_comparison": {
+    "RATE": {
+      "deposited_g9": 0.754969,
+      "recalibrated": 0.542565,
+      "delta": -0.212404
+    },
+    "VOLUME": {
+      "deposited_g9": 0.758065,
+      "recalibrated": 0.538498,
+      "delta": -0.219567
+    },
+    "DURATION": {
+      "deposited_g9": 0.745711,
+      "recalibrated": 0.465366,
+      "delta": -0.280345
+    },
+    "ERROR_RATE": {
+      "deposited_g9": 0.74494,
+      "recalibrated": 0.471196,
+      "delta": -0.273744
+    },
+    "UNAUTHORIZED_TOOL_ATTEMPTS": {
+      "deposited_g9": 0.784682,
+      "recalibrated": 0.517462,
+      "delta": -0.26722
+    },
+    "ARI": {
+      "deposited_g9": 0.742018,
+      "recalibrated": 0.528307,
+      "delta": -0.213711
+    },
+    "TMD": {
+      "deposited_g9": 0.759738,
+      "recalibrated": 0.574327,
+      "delta": -0.185411
+    }
+  }
+}

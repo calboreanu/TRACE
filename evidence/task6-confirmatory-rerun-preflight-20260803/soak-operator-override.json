@@ -1,0 +1,20 @@
+{
+  "schema": "TRACE_RERUN_GATE0_SOAK_OVERRIDE_V1",
+  "decision": "PROCEED_WITHOUT_FULL_DURATION_SOAK",
+  "operator_instruction": "go ahead and stop the soak as complete and run the rerun now",
+  "recording_correction": "The soak is recorded as operator-waived early, not as a full-duration pass.",
+  "authorized_utc": "2026-08-03T21:49:51Z",
+  "soak_started_utc": "2026-08-03T20:31:05Z",
+  "soak_stopped_utc": "2026-08-03T21:49:51Z",
+  "actual_duration_seconds": 4726,
+  "registered_duration_seconds": 145600,
+  "completed_requests": 276,
+  "request_results": {
+    "http_statuses": ["200"],
+    "command_statuses": [0],
+    "model_launch_generations": [2],
+    "bridge_launch_generations": [2]
+  },
+  "raw_state_sha256": "ae89a00822bb2ae4ebbf44bb355c99528a661aac7b1ab524c594061f0b5e6a9a",
+  "events_sha256": "b13e143a3e4fac9868cde8e74a6c2c91656a4d4a209f2ba818aee27d02cf70f0"
+}

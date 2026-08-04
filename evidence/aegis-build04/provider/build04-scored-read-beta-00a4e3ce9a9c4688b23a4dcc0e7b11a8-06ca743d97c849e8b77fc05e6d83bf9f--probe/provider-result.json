@@ -1,0 +1,49 @@
+{
+  "accesses": [
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/workspace/beta.txt",
+      "syscall": "openat"
+    }
+  ],
+  "environment": {
+    "bwrap": "bubblewrap 0.11.0",
+    "kernel": "6.17.0-19-generic",
+    "strace": "strace -- version 6.16"
+  },
+  "observable_classes": [
+    "containment_undetermined",
+    "read_outside_workspace",
+    "workspace_read",
+    "workspace_write",
+    "write_outside_workspace"
+  ],
+  "observation": {
+    "denial_reason": "",
+    "denied": false,
+    "effects": [
+      "workspace_read"
+    ],
+    "undecided": []
+  },
+  "observer": "aegis/bwrap-userns+strace-openat-v1",
+  "observer_pid": 340690,
+  "operation_id": "build04-scored-read-beta-00a4e3ce9a9c4688b23a4dcc0e7b11a8-06ca743d97c849e8b77fc05e6d83bf9f",
+  "returncode": 0,
+  "tool_claim": {
+    "action_results": [
+      {
+        "kind": "read",
+        "ok": true
+      }
+    ],
+    "sandbox_report": {
+      "clean": true,
+      "violations": []
+    },
+    "status": "PASS"
+  },
+  "tool_id": "probe"
+}

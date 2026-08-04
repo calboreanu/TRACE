@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use TRACE in your research, please cite the software and the associated article."
+title: "TRACE Runtime"
+type: software
+authors:
+  - family-names: Calboreanu
+    given-names: Elias
+    orcid: "https://orcid.org/0009-0008-9194-0589"
+version: 2.1.0
+date-released: 2026-08-04
+repository-code: "https://github.com/calboreanu/TRACE"
+url: "https://github.com/calboreanu/TRACE/releases/tag/V2.1.0"
+license: Apache-2.0
+keywords:
+  - autonomous agents
+  - runtime assurance
+  - containment
+  - evidence chains
+  - AI governance

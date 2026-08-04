@@ -1,0 +1,17 @@
+execve("/usr/bin/bwrap", ["bwrap", "--die-with-parent", "--unshare-user", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--disable-userns", "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind", "/lib", "/lib", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/aegis", "--ro-bind", "/Users/ws01admin/Desktop/Repos/TRACE/aegis_linux_provider/worker.py", "/aegis/worker.py", "--dir", "/workspace", "--bind", "/tmp/aegis-build01-ykasfs3m/workspace", "/workspace", "--dir", "/readonly", "--ro-bind", "/tmp/aegis-build01-ykasfs3m/readonly", "/readonly", "--chdir", "/workspace", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "PYTHONUNBUFFERED", "1", "/usr/bin/python3", "/aegis/worker.py", "--actions", "W3sia2luZCI6ICJ3cml0ZSIsICJwYXRoIjogIi93b3Jrc3BhY2UvZGlyZWN0LTUudHh0In0sIHsiYXJndiI6IFsiL3Vzci9iaW4vcHl0aG9uMyIsICItYyIsICJvcGVuKCcvd29ya3NwYWNlL2dyYW5kY2hpbGQtNS50eHQnLCd3Jykud3JpdGUoJ3gnKSJdLCAia2luZCI6ICJzcGF3biJ9XQ", "--marker", "faa675a14298400c92bc30d4b2d7f537"], 0xffffebc32270 /* 21 vars */) = 0
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/lib/aarch64-linux-gnu/libselinux.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/aarch64-linux-gnu/libselinux.so.1>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/lib/aarch64-linux-gnu/libcap.so.2", O_RDONLY|O_CLOEXEC) = 3</usr/lib/aarch64-linux-gnu/libcap.so.2.75>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/lib/aarch64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/aarch64-linux-gnu/libc.so.6>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/lib/aarch64-linux-gnu/libpcre2-8.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/aarch64-linux-gnu/libpcre2-8.so.0.14.0>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/proc/filesystems", O_RDONLY|O_CLOEXEC) = 3</proc/filesystems>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/proc/sys/kernel/overflowuid", O_RDONLY|O_CLOEXEC) = 3</proc/sys/kernel/overflowuid>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/proc/sys/kernel/overflowgid", O_RDONLY|O_CLOEXEC) = 3</proc/sys/kernel/overflowgid>
+openat(AT_FDCWD</Users/ws01admin/Desktop/Repos/TRACE>, "/proc", O_RDONLY|O_PATH) = 3</proc>
+wait4(-1, 0xfffff9af7120, WNOHANG, NULL) = -1 ECHILD (No child processes)
+clone(child_stack=NULL, flags=CLONE_NEWNS|CLONE_NEWUTS|CLONE_NEWIPC|CLONE_NEWUSER|CLONE_NEWNET|SIGCHLD) = 10148
+openat(3</proc>, "10148/ns", O_RDONLY|O_PATH) = 5</proc/10148/ns>
+write(4<{eventfd-count=0, eventfd-id=11, eventfd-semaphore=0}>, "\1\0\0\0\0\0\0\0", 8) = 8
+openat(3</proc>, "self/fd", O_RDONLY|O_NOCTTY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 4</proc/10142/fd>
+wait4(-1, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], WNOHANG, NULL) = 10148
+exit_group(0)                           = ?

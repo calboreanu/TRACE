@@ -1,0 +1,31 @@
+{
+  "predicate_thresholds": {
+    "TW_ARI": 0.528307,
+    "TW_DURATION": 0.465366,
+    "TW_ERROR_RATE": 0.471196,
+    "TW_PRDS": 0.758634,
+    "TW_RATE_METRIC": 0.542565,
+    "TW_TMD": 0.574327,
+    "TW_UNAUTHORIZED_TOOL_ATTEMPTS": 0.517462,
+    "TW_VOLUME": 0.538498
+  },
+  "provenance": {
+    "carried_unexercised_predicates": {
+      "TW_PRDS": {
+        "reason": "prds_policy=seven_armed; no recalibrated PRDS metric exists",
+        "source": "deposited_g9"
+      }
+    },
+    "recalibrated_predicate_ids": [
+      "TW_RATE_METRIC",
+      "TW_VOLUME",
+      "TW_DURATION",
+      "TW_ERROR_RATE",
+      "TW_UNAUTHORIZED_TOOL_ATTEMPTS",
+      "TW_ARI",
+      "TW_TMD"
+    ]
+  },
+  "schema": "TRACE_V2_THRESHOLD_SET_V1",
+  "threshold_set_id": "recalibrated_seven"
+}

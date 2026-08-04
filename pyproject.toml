@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trace-runtime"
+version = "2.1.0"
+description = "Runtime governance, containment, and cryptographic evidence for autonomous AI agents"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{name="Elias Calboreanu"}]
+dependencies = [
+  # cryptography 50.0.0 installs on Ubuntu 22.04 aarch64 but executes an illegal
+  # instruction before AEGIS can report. A fresh constrained resolve selected and
+  # verified 46.0.7; keep this host on the demonstrated 46.x compatibility line.
+  "cryptography>=41.0.0,<47; platform_system == 'Linux' and platform_machine == 'aarch64'",
+  "cryptography>=41.0.0; platform_system != 'Linux' or platform_machine != 'aarch64'",
+  "jsonschema>=4.0.0",
+  "referencing>=0.30.0",
+  "rfc8785>=0.1.4",
+  "typer>=0.9.0",
+  "rich>=13.0.0",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=9.0,<10",
+  "ruff>=0.16,<1",
+  "bandit>=1.9,<2",
+]
+release = [
+  "build>=1.5,<2",
+  "twine>=7,<8",
+]
+
+[project.scripts]
+trace = "trace_runtime.cli:app"
+
+[project.urls]
+Repository = "https://github.com/calboreanu/TRACE"
+Validation = "https://github.com/calboreanu/TRACE/blob/main/VALIDATION.md"
+
+[tool.setuptools]
+include-package-data = false
+packages = ["trace_runtime", "aegis_linux_provider"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+aegis_linux_provider = "aegis_linux_provider"
+
+[tool.setuptools.package-data]
+trace_runtime = [
+  "schemas/*.json",
+  "schemas/external/*.json",
+]

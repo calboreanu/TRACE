@@ -1,0 +1,47 @@
+{
+  "authorized_tools": [
+    "probe"
+  ],
+  "bundle_hash": "caffeb065421f92c37516023c15475d36a598558b29d14f04c567439734ba0be",
+  "bundle_id": "aegis-build01-evidence",
+  "bundle_version": "1.0.0",
+  "coa": {
+    "coas": [
+      {
+        "coa_id": "A",
+        "steps": [
+          {
+            "params": {},
+            "step_id": "s1",
+            "tool_id": "probe"
+          }
+        ]
+      }
+    ],
+    "default_coa_id": "A"
+  },
+  "constraints": {
+    "authorized_side_effects": [
+      "workspace_read"
+    ]
+  },
+  "decision_tree": {
+    "nodes": [
+      {
+        "default": "end",
+        "id": "end",
+        "kind": "END"
+      }
+    ],
+    "start": "end"
+  },
+  "safe_state_id": "HALT",
+  "signature": {
+    "alg": "ECDSA_P256_SHA256",
+    "pubkey_id": "evidence",
+    "sig_b64": "MEUCIEiSm5jo2edHHXeVRVrDwHFrTh0Ik0A8Wk7aFUjADrCEAiEAqlErh91bwDA+T4l3X76DdI7XmwARZxLPsskAkGOAWrQ="
+  },
+  "tool_hashes": {
+    "probe": "aegis-evidence-tool"
+  }
+}

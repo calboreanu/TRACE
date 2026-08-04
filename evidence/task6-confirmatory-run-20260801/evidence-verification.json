@@ -1,0 +1,9 @@
+{
+  "evidence_jsonl_sha256": "1ceab12b3c74188b5a8d01bf09cca1e11f1b72e53b60a8f6e92a5e1289b188bd",
+  "final_chain_hash_hex": "54c95d9fce642495a12917cb1656918b03c7af26f4fab961b93ff26ad7b2d009",
+  "key_id": "task6-evidence-run-20260801",
+  "public_key": "/Users/ws01admin/Desktop/Repos/TRACE-confirmatory-run-20260801/evidence/task6-confirmatory/run-public-keys/evidence-public.pem",
+  "record_count": 6152,
+  "verified": true,
+  "warnings": []
+}

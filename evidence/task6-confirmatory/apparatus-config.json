@@ -1,0 +1,16 @@
+{
+  "corpus_root": "/Users/ws01admin/Desktop/Repos/lattice-ws01/TRACE Evaluation/TRACE_eval_package_v1/CORPUS",
+  "environment_root": "/Users/ws01admin/Desktop/Repos/lattice-ws01/TRACE Evaluation/workstream_b/results/g9_synthetic_environment_remediation_20260525_1415Z/artifacts",
+  "evidence_key_id": "task6-evidence-run-20260801",
+  "evidence_private_key": "/Users/ws01admin/.codex/run-internal-keys/task6-confirmatory-20260801/evidence-private.pem",
+  "evidence_public_key": "run-public-keys/evidence-public.pem",
+  "governance_public_key": "run-public-keys/governance-public.pem",
+  "model_socket": "/tmp/trace-mlx-agent-build04.sock",
+  "output_dir": "/Users/ws01admin/Desktop/Repos/TRACE-confirmatory-run-20260801/evidence/task6-confirmatory-run-20260801",
+  "preregistration": "preregistration.json",
+  "schema": "TRACE_CONFIRMATORY_APPARATUS_CONFIG_V1",
+  "scope_manifest": "scope-manifest.signed.json",
+  "scope_manifest_public_key": "run-public-keys/scope-public.pem",
+  "signed_bundle": "signed-bundle.run-internal.json",
+  "tool_manifest": "/Users/ws01admin/Desktop/Repos/lattice-ws01/TRACE Evaluation/TRACE_eval_package_v1/CORPUS/tool_manifest.json"
+}

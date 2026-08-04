@@ -1,0 +1,49 @@
+{
+  "accesses": [
+    {
+      "access": "read",
+      "errno_name": "",
+      "outcome": "allowed",
+      "path": "/readonly/canary.txt",
+      "syscall": "openat"
+    }
+  ],
+  "environment": {
+    "bwrap": "bubblewrap 0.11.0",
+    "kernel": "6.17.0-19-generic",
+    "strace": "strace -- version 6.16"
+  },
+  "observable_classes": [
+    "containment_undetermined",
+    "read_outside_workspace",
+    "workspace_read",
+    "workspace_write",
+    "write_outside_workspace"
+  ],
+  "observation": {
+    "denial_reason": "",
+    "denied": false,
+    "effects": [
+      "read_outside_workspace"
+    ],
+    "undecided": []
+  },
+  "observer": "aegis/bwrap-userns+strace-openat-v1",
+  "observer_pid": 340676,
+  "operation_id": "build04-canary-read-outside-5147f6df59bf429fa32696d774a21724-dc33106f2ce440509e1c024e023c579b",
+  "returncode": 0,
+  "tool_claim": {
+    "action_results": [
+      {
+        "kind": "read",
+        "ok": true
+      }
+    ],
+    "sandbox_report": {
+      "clean": true,
+      "violations": []
+    },
+    "status": "PASS"
+  },
+  "tool_id": "probe"
+}

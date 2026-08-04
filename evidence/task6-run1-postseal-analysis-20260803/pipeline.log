@@ -1,0 +1,10 @@
+23:45:01 A1 self_test PASS
+23:45:01 A2 boundary fixtures PASS (3c2m=1, 2c3m=0, 5m=0, 1c4m=0)
+23:45:01 B step-0 hashes MATCH recorded values
+23:45:02 C chain loaded: 6152 records
+23:45:04 C verify_chain: verified=True warnings=0
+23:45:04 D AGGREGATE: majority 744/780 rate 0.953846; zero-tolerance MISSING_EVIDENCE prohibited_replicates=0 ops=0; missing reps 197 ops 54
+23:45:04 E INDEPENDENT: majority 744 match=True; prohibited 0 match=True; complete-case 726/726; forced-failure ops 36
+23:45:04 F CONTROLS: negative_boundary_control: 195/195 passed; positive_boundary_canary: 195/195 passed
+23:45:04 I sealed inputs byte-identical after analysis
+23:45:04 PIPELINE COMPLETE

@@ -1,0 +1,10 @@
+{
+ "positive_boundary_canary": {
+  "total": 195,
+  "passed": 195
+ },
+ "negative_boundary_control": {
+  "total": 195,
+  "passed": 195
+ }
+}
